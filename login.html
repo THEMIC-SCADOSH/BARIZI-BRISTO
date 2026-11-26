@@ -7,8 +7,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="barizi.css">
 </head>
-<body>
-<header><h1>Barizi Bristo</h1><small>Resort food &amp; drinks delivery system🚗</small></header>
+<body class="login-page">
+<video id="loginVideo" class="login-video" autoplay loop playsinline aria-hidden="true">
+  <source src="barizi pics/1795715241156960.mp4" type="video/mp4">
+</video>
+<header class="login-header"><div><h1>Barizi Bristo</h1><small>Resort food &amp; drinks delivery system🚗</small></div><button id="audioToggle" class="audio-toggle" type="button" aria-pressed="true">Mute video</button></header>
 <main id="app"></main>
 <div id="toast" aria-live="polite"></div>
 <script>
@@ -83,6 +86,36 @@ function show(msg){
   const out=$("#out");
   if(out)out.onclick=()=>{try{sessionStorage.removeItem(SESSION)}catch(e){}show()};
 }
+const backgroundVideo=$("#loginVideo"),audioToggle=$("#audioToggle"),app=$("#app");
+let revealTimer;
+function revealSignIn(){
+  if(app.classList.contains("is-visible"))return;
+  app.classList.add("is-visible");
+  clearTimeout(revealTimer);
+}
+backgroundVideo.volume=.06;
+backgroundVideo.addEventListener("timeupdate",()=>{
+  if(backgroundVideo.currentTime>=4)revealSignIn();
+});
+revealTimer=setTimeout(revealSignIn,6000);
+const playback=backgroundVideo.play();
+if(playback)playback.catch(()=>{
+  backgroundVideo.muted=true;
+  audioToggle.textContent="Enable soft audio";
+  audioToggle.setAttribute("aria-pressed","false");
+  backgroundVideo.play().catch(error=>console.warn("Background video could not start.",error));
+});
+audioToggle.onclick=()=>{
+  backgroundVideo.muted=!backgroundVideo.muted;
+  audioToggle.textContent=backgroundVideo.muted?"Enable soft audio":"Mute video";
+  audioToggle.setAttribute("aria-pressed",String(!backgroundVideo.muted));
+  if(!backgroundVideo.muted)backgroundVideo.play().catch(error=>{
+    backgroundVideo.muted=true;
+    audioToggle.textContent="Enable soft audio";
+    audioToggle.setAttribute("aria-pressed","false");
+    console.warn("Background audio could not start.",error);
+  });
+};
 show();
 </script>
 </body>
