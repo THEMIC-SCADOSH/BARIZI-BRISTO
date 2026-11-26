@@ -34,4 +34,23 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 .route{position:relative;height:56px;border-radius:10px;background:var(--bg);border:1px solid var(--line);margin:8px 0}
 .route i{position:absolute;top:26px;left:4%;right:4%;height:4px;background:var(--line)}
 .route b{position:absolute;top:10px;font-size:24px;transform:translateX(-50%);transition:left .6s}
+dialog.auth-card{width:min(520px,calc(100% - 24px));max-width:520px;max-height:calc(100% - 24px);overflow:auto;margin:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.58)}
 .alert{border-left:4px solid var(--bad);padding-left:10px;margin:6px 0}
+.login-page{position:relative;min-height:100vh;min-height:100dvh;overflow-x:hidden;background:#142522;color:#fff}
+.login-video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.login-page:before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(8,24,21,.58),rgba(8,24,21,.18) 45%,rgba(8,24,21,.52))}
+.login-header{position:relative;display:flex;justify-content:space-between;align-items:center;gap:12px;background:transparent;color:#fff;padding:18px clamp(16px,5vw,64px)}
+.login-header h1{font-size:clamp(25px,4vw,36px);text-shadow:0 2px 16px rgba(0,0,0,.4)}
+.login-header small{color:rgba(255,255,255,.86)}
+.audio-toggle{background:rgba(10,27,24,.42);color:#fff;border-color:rgba(255,255,255,.5);backdrop-filter:blur(8px)}
+.login-page main{min-height:calc(100vh - 82px);min-height:calc(100dvh - 82px);display:flex;justify-content:center;align-items:flex-start;padding:clamp(18px,5vh,52px) 16px 36px}
+.login-page #app{width:100%;display:flex;justify-content:center;opacity:0;visibility:hidden;transform:translateY(-22px) scale(.98);pointer-events:none}
+.login-page #app.is-visible{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .7s ease,transform .7s cubic-bezier(.2,.8,.2,1)}
+.login-page .auth-card{width:min(520px,100%);margin:0;padding:clamp(20px,4vw,32px);border:1px solid rgba(255,255,255,.52);border-radius:20px;background:rgba(247,249,245,.78);color:#142522;box-shadow:0 24px 80px rgba(0,0,0,.3);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.login-page .auth-card .mut{color:#425a55}
+.login-page .auth-card input{background:rgba(255,255,255,.84);color:#142522}
+.login-page .auth-card form input{width:100%;min-height:44px}
+.login-page .auth-card form p{margin:12px 0}
+.login-page .auth-card h2{font-size:clamp(26px,4vw,34px)}
+@media(prefers-reduced-motion:reduce){.login-page #app,.login-page #app.is-visible{transform:none;transition:none}}
