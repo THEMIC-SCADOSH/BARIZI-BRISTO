@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s),KES=n=>"KES "+Math.round(n).toLocaleString(),COMM=150;
-const WELCOME_CHAT=[{b:1,t:"Hello! Tell me what you feel like or any diet concern (e.g. “something light”, “high protein”, “I have diabetes”) and I’ll suggest the best dish from our kitchen."}];
+const WELCOME_CHAT=[{b:1,t:"Hello! I’m your meal advisor. Tell me what you like and your budget, or ask about a dish’s preparation time. I can note allergy information in this browser profile, but the chef must confirm ingredients and cross-contact."}];
 const S={role:"customer",tab:"menu",cart:[],kitchenClosed:false,nid:1001,
 phone:"0712 345 678",loc:"",
 menu:[
@@ -27,12 +27,15 @@ function loadState(){
 try{const saved=localStorage.getItem("barizi-system-state");if(saved)Object.assign(S,JSON.parse(saved))}
 catch(error){console.error("Could not load shared Barizi data.",error);toast("Saved system data could not be loaded.")}
 S.customerCarts=S.customerCarts||{};S.customerProfiles=S.customerProfiles||{};S.customerChats=S.customerChats||{};
+S.customerAdvisor=S.customerAdvisor||{};
+const refreshWelcome=chat=>{if(Array.isArray(chat)&&chat[0]&&chat[0].b&&/recommend the safest dishes/.test(chat[0].t))chat[0]=WELCOME_CHAT[0]};
+refreshWelcome(S.chat);Object.keys(S.customerChats).forEach(id=>refreshWelcome(S.customerChats[id]));
 const defaults=[["Chef Juma","Chef","chef","chef123"],["Mary (Accounts)","Accountant","accounts","accounts123"],["Gate Officer","Gate","gate","gate123"],["Brian Otieno","Rider","rider","rider123"],["Barizi Admin","Admin","admin","admin123"]];
 defaults.forEach(([n,role,username,password])=>{let u=S.users.find(x=>x.username==username||x.n==n);if(!u){u={n,role,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};S.users.push(u)}u.username=u.username||username;u.password=u.password||password});
 S.ledger.forEach(l=>{if(!l.timestamp){const o=S.orders.find(x=>x.id==l.order);l.timestamp=o&&o.createdAt?new Date(o.createdAt).toISOString():"";l.day=o&&o.createdAt?localDay(o.createdAt):"unknown";l.customer=l.customer||o&&o.customerName||"Legacy record";l.phone=l.phone||o&&o.phone||"";l.items=l.items||o&&o.items.map(x=>x.n).join(", ")||""}});
 S.role=PAGE;S.tab=PAGE_TABS[PAGE]||"menu"}
 function saveState(){
-try{const u=sessionUser();if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat}localStorage.setItem("barizi-system-state",JSON.stringify(S))}
+try{const u=sessionUser();if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}localStorage.setItem("barizi-system-state",JSON.stringify(S))}
 catch(error){console.error("Could not save shared Barizi data.",error);toast("Could not save shared data. Enable browser storage to share updates between pages.")}
 }
 loadState();
@@ -47,10 +50,10 @@ const O=id=>S.orders.find(o=>o.id==id),st={placed:"Sent to kitchen",preparing:"B
 function addLedgerEntry(type,o,amt,status,relatedEntry){const now=Date.now(),entry={id:"LE"+now+"-"+S.ledger.length,order:o.id,type,amt:P(amt),status,timestamp:new Date(now).toISOString(),day:localDay(now),customerUsername:o.customerUsername||"",customer:o.customerName||"Customer",phone:o.phone||"",items:o.items.map(i=>i.n).join(", "),orderTotal:o.total};if(relatedEntry)entry.relatedEntry=relatedEntry;S.ledger.push(entry);return entry}
 function reversalStatus(entry){const decisions=S.ledger.filter(l=>l.relatedEntry==entry.id).sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));return decisions.length?decisions[decisions.length-1].status:entry.status}
 function renderLogin(message){const role=ROLE_NAMES[PAGE]||"User",accessNote=PAGE=="customer"?"":"Staff accounts are created by the admin. Ask the admin for your sign-in details.";$("#roles").innerHTML="";$("#app").innerHTML=`<div class="card auth-card"><h2>${role} sign in</h2><p class="mut">Sign in to open only your ${role.toLowerCase()} page. Accounts and data are stored in this browser and are not secure for real customer or payment information.</p>${message?`<p class="alert" role="alert">${esc(message)}</p>`:""}<form id="loginForm"><label>Username<br><input name="username" autocomplete="username" required></label><p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p><button class="p" type="submit">Sign in</button></form>${PAGE=="customer"?`<hr><h3>New customer?</h3><form id="registerForm"><label>Your name<br><input name="name" autocomplete="name" required></label><p><label>Choose a username<br><input name="username" autocomplete="username" required></label></p><p><label>Create a password (6+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="6" required></label></p><button type="submit">Create customer account</button></form>`:""}${accessNote?`<p class="mut">${accessNote}</p>`:""}</div>`;$("#loginForm").onsubmit=e=>{e.preventDefault();signIn(e.currentTarget)};const form=$("#registerForm");if(form)form.onsubmit=e=>{e.preventDefault();registerCustomer(e.currentTarget)}}
-function signIn(form){const username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value,u=S.users.find(x=>String(x.username||"").toLowerCase()==username&&x.password==password&&roleKey(x.role)==PAGE);if(!u){renderLogin("Username or password is not valid for this page.");return}try{sessionStorage.setItem("barizi-session",JSON.stringify({username:u.username,role:PAGE,name:u.n}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; sign-in cannot continue.");return}if(PAGE=="customer"){S.cart=(S.customerCarts[u.username]||[]).slice();const p=S.customerProfiles[u.username]||{};S.phone=p.phone||"0712 345 678";S.loc=p.loc||"";S.chat=S.customerChats[u.username]||WELCOME_CHAT.slice()}saveState();render()}
-function registerCustomer(form){const name=form.elements.name.value.trim(),username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value;if(!name||!username||password.length<6){renderLogin("Enter your name, username, and a password of at least 6 characters.");return}if(S.users.some(u=>String(u.username||"").toLowerCase()==username)){renderLogin("That username is already in use.");return}const u={n:name,role:"Customer",username,password,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};S.users.push(u);try{sessionStorage.setItem("barizi-session",JSON.stringify({username,role:PAGE,name}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; account creation cannot continue.");return}S.cart=(S.customerCarts[username]||[]).slice();S.chat=S.customerChats[username]||WELCOME_CHAT.slice();saveState();render()}
+function signIn(form){const username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value,u=S.users.find(x=>String(x.username||"").toLowerCase()==username&&x.password==password&&roleKey(x.role)==PAGE);if(!u){renderLogin("Username or password is not valid for this page.");return}try{sessionStorage.setItem("barizi-session",JSON.stringify({username:u.username,role:PAGE,name:u.n}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; sign-in cannot continue.");return}if(PAGE=="customer"){S.cart=(S.customerCarts[u.username]||[]).slice();const p=S.customerProfiles[u.username]||{};S.phone=p.phone||"0712 345 678";S.loc=p.loc||"";S.chat=S.customerChats[u.username]||WELCOME_CHAT.slice();S.advisorProfile=S.customerAdvisor[u.username]||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}saveState();render()}
+function registerCustomer(form){const name=form.elements.name.value.trim(),username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value;if(!name||!username||password.length<6){renderLogin("Enter your name, username, and a password of at least 6 characters.");return}if(S.users.some(u=>String(u.username||"").toLowerCase()==username)){renderLogin("That username is already in use.");return}const u={n:name,role:"Customer",username,password,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};S.users.push(u);try{sessionStorage.setItem("barizi-session",JSON.stringify({username,role:PAGE,name}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; account creation cannot continue.");return}S.cart=(S.customerCarts[username]||[]).slice();S.chat=S.customerChats[username]||WELCOME_CHAT.slice();S.advisorProfile=S.customerAdvisor[username]||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}};saveState();render()}
 function checkFraud(){const f=[];const by={};
-S.orders.forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>8000)f.push(["High","Large order "+o.id+" ("+KES(o.total)+") needs verification"])});
+S.orders.forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["High","Large order "+o.id+" ("+KES(o.total)+") needs verification"])});
 Object.entries(by).forEach(([p,c])=>{if(c>=4)f.push(["Medium","Phone "+p+" placed "+c+" orders, possible card testing / abuse"])});
 const rv=S.ledger.filter(l=>l.type=="reversal");if(rv.length>=3)f.push(["High","Repeated reversals ("+rv.length+"), review chef cancellation pattern"]);
 rv.forEach(l=>{const o=O(l.order);if(o&&Date.now()-o.paidAt>864e5)f.push(["High","Reversal on "+l.order+" is past the 24h window"]);if(l.amt!=P(o.paid*.8))f.push(["High","Reversal amount on "+l.order+" is not 80% of the amount received"])});
@@ -73,30 +76,175 @@ if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser(
 ${o.status=="cancelled"?`<p>The chef cancelled this order. Your refund of ${KES(o.paid*.8)} (80% of amount paid) is awaiting accounts approval within 24 hours.</p>`:""}
 ${["enroute","delivered"].includes(o.status)?`<div class="route"><i></i><b style="left:4%">🏨</b><b style="left:96%">📍</b><b style="left:${4+o.prog*.92}%">🏍️</b></div><div class="mut">Rider: ${esc(o.rider)} · ${P((100-o.prog)/10)} min away</div>`:o.status=="packed"?`<p class="mut">Tracking starts once the gate officer clears your rider.</p>`:""}
 ${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${o.id}">I received my order${o.due?" &amp; paid the balance":""}</button>`:""}</div>`).join(""):`<p>No orders yet.</p>`)}
-if(S.tab=="chat")return T+`<div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.t}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="e.g. I want something light and high in fibre" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">Food and diet questions only. Delivery time ranges for any dish are available here too, just ask “how long for pilau?”.</p>`;
+if(S.tab=="chat")return T+`<div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="e.g. I am vegetarian and want a light meal" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can use the current menu, prices, availability and preparation times. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice. This page can’t access Chrome searches or Chrome AI Mode.</p>`;
 if(S.tab=="offers")return T+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map(o=>`<div class="card">${o}</div>`).join("")}</div>`;
 return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map(s=>`<div class="card"><b>${s}</b><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${s}">Request a call from reception</button></div>`).join("")}</div>`}
 function card(m){const off=!m.ok||(S.kitchenClosed&&m.t=="wait");return `<div class="card"><div class="row sp"><b>${m.n}</b><span class="price">${KES(m.p)}</span></div><div>${m.tags.split(",").map(t=>`<span class="tag">${t}</span>`).join("")}</div><div class="row sp" style="margin-top:6px"><span class="tag ${m.t=="ready"?"fast":""}">${m.t=="ready"?"Ready · 10 min":"Cooked in "+m.range}</span>${off?`<span class="tag bad">Unavailable</span>`:`<button data-a="add" data-i="${m.id}">Add</button>`}</div></div>`}
 /* CHAT BOT: rule-based, food and diet only */
-const REF="Hey Dear, that’s not what our chef is able to guide in, but trust me, he will offer the best meal to serve your case. Smiles.";
-function bot(q){q=q.toLowerCase();
-const time=S.menu.find(m=>q.includes(m.n.split(" ")[0].toLowerCase())&&/long|time|minute|when|wait/.test(q));
+const REF="I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
+function advisorProfile(){S.advisorProfile=Object.assign({allergies:[],diet:"none",likes:[],dislikes:[],budget:null,history:[],feedback:{}},S.advisorProfile||{});["allergies","likes","dislikes","history"].forEach(k=>{if(!Array.isArray(S.advisorProfile[k]))S.advisorProfile[k]=[]});if(!S.advisorProfile.feedback||typeof S.advisorProfile.feedback!="object")S.advisorProfile.feedback={};return S.advisorProfile}
+function remember(set,value){if(!set.includes(value))set.push(value)}
+function legacyBot(q){
+q=q.toLowerCase().trim();
+const p=advisorProfile();
+const greet=/^(hi|hello|hey|good (morning|afternoon|evening)|jambo|mambo)/.test(q);
+if(greet)return "Hello! Tell me your preference and, if relevant, any allergies, diet, health condition, medication, or price limit.";
+
+const time=S.menu.find(m=>q.includes(m.n.toLowerCase())||(m.n.toLowerCase().split(/\s+/).some(w=>w.length>3&&q.includes(w)))&&/long|time|minute|when|wait/.test(q));
 if(time)return `${time.n} takes about ${time.range}. ${time.t=="ready"?"It is ready now.":"It is cooked fresh for you."}`;
-if(/recipe|how (do|to) (i )?(cook|make|prepare)|ingredients to/.test(q))return REF;
-const food=/food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|sugar|diabet|pressure|cholesterol|weight|energy|iron|allerg|salt|fat|calorie|vitamin|drink|juice|healthy|dish|spicy|stomach|ulcer|pregnan|gym/.test(q);
-if(!food)return REF;
-let pick,why;
-if(/diabet|sugar/.test(q)){pick=1;why="lean grilled fish is high in protein with no added sugar"}
-else if(/pressure|salt|cholesterol|heart|weight|fat|calorie|light|gym/.test(q)){pick=/gym|protein/.test(q)?1:3;why="it is light, fibre-rich and low in saturated fat"}
-else if(/vegetarian|vegan|fibre|fiber/.test(q)){pick=3;why="it is plant-based and high in fibre"}
-else if(/iron|anaemi|anemi|pregnan/.test(q)){pick=4;why="beef is a rich source of iron and protein"}
-else if(/protein|muscle/.test(q)){pick=1;why="fish gives lean, complete protein"}
-else if(/energy|hungry|hearty/.test(q)){pick=2;why="rice and spices give lasting energy"}
-else if(/vitamin|juice|drink|fruit/.test(q)){pick=7;why="fresh fruit supplies vitamins and fibre"}
-else{pick=3;why="it is a balanced, light choice"}
-const m=S.menu.find(x=>x.id==pick);let r=`I’d suggest the ${m.n} (${KES(m.p)}) because ${why}. ${m.t=="ready"?"It’s ready for 10-minute delivery.":"Time range: "+m.range+"."} This is general guidance, not medical advice.`;
-if(/allerg|no |without|less|extra|custom|add/.test(q)){r+=" I’ve alerted the chef about your customisation and will tell you when he gives the thumbs up 👍.";S.alerts.push(["Info","Custom meal request: “"+q+"”"]);S.queries.push({t:q,custom:1});S.customPending=1}
-else S.queries.push({t:q,custom:0});return r}
+if(/recipe|how (do|to) (i )?(cook|make|prepare)|ingredients/.test(q))return REF;
+
+if(/allerg|intoleran/.test(q)){
+["peanut","milk","gluten","egg","fish","soy"].forEach(a=>{if(q.includes(a)||q.includes(a+"s"))remember(p.allergies,a)});
+return p.allergies.length?`I’ve remembered these allergies: ${p.allergies.join(", ")}. I will exclude matching dishes and alert the chef before customisation.`:"Please name the allergen, for example “peanut”, “milk”, “gluten”, “egg”, “fish”, or “soy”.";
+}
+if(/vegetarian/.test(q)||/plant based/.test(q)){p.diet="vegetarian";return "I’ve set your preference to vegetarian. I’ll recommend meat-free dishes."}
+if(/vegan/.test(q)){p.diet="vegan";return "I’ve set your preference to vegan. I’ll avoid meat, fish, dairy, eggs, and honey."}
+if(/halal/.test(q)){p.diet="halal";return "I’ve set your preference to halal."}
+if(/diabet|sugar/.test(q)){remember(p.conditions,"diabetes")}
+if(/hypertens|high blood pressure|blood pressure|cholesterol/.test(q)){remember(p.conditions,/cholesterol/.test(q)&&!/blood pressure|hypertens/.test(q)?"high_cholesterol":"hypertension")}
+if(/celiac|gluten free/.test(q)){remember(p.conditions,"celiac")}
+if(/kidney/.test(q)||/ckd/.test(q)){remember(p.conditions,"ckd")}
+if(/warfarin/.test(q)){remember(p.medications,"warfarin")}
+if(/statin/.test(q)){remember(p.medications,"statin")}
+
+if(/\b(i like|prefer|i love)\b/.test(q)){const known=S.menu.map(m=>m.n).find(n=>q.includes(n.toLowerCase()))||S.menu.map(m=>m.n.split(/\s+/)[0].toLower()).find(w=>q.includes(w));if(known){remember(p.likes,known);return "Got it. I’ll give preferred dishes a higher score on future suggestions."}}
+if(/\b(i dislike|i don't like|i do not like|no \w+)\b/.test(q)){S.menu.map(m=>m.n).filter(n=>q.includes(n.toLower())).forEach(n=>remember(p.dislikes,n));return "Understood. I’ll avoid dishes you have marked as disliked."}
+if(/budget|cheap|affordable|under (kes )?([0-9]+)/.test(q)){const amount=/(?:under (?:kes )?|budget(?: of)?(?: kes)? )(\d+)/.exec(q);p.budget=amount&&Number(amount[1])<900?1:2;return "I’ve noted your budget preference and will score lower-priced dishes more highly."}
+
+const food=/food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|sugar|diabet|pressure|cholesterol|weight|energy|iron|allerg|salt|fat|calorie|vitamin|drink|juice|healthy|dish|spicy|stomach|ulcer|pregnan|gym|recommend|suggest|kidney|celiac|gluten|warfarin|statin/.test(q);
+if(!food)return "Tell me what matters to you: for example “I’m vegetarian”, “I have a peanut allergy”, “something high in protein”, or “I want a light meal”.";
+
+const candidates=S.menu.filter(m=>m.ok&&(m.t!="wait"||!S.kitchenClosed));
+const scored=candidates.map(m=>{
+let score=0,why=[];
+const name=m.n.toLower(),tags=m.tags.toLower();
+if(p.allergies.includes("fish")&&name.includes("tilapia"))score-=100;
+if(p.allergies.includes("milk")&&(name.includes("tea")||name.includes("milk")))score-=100;
+if(p.allergies.includes("gluten")&&(name.includes("chapati")||name.includes("samosa")))score-=100;
+if(p.allergies.includes("egg")&&name.includes("samosa"))score-=100;
+if(p.allergies.includes("peanut")&&(tags.includes("peanut")||name.includes("groundnut")))score-=100;
+if(p.allergies.includes("soy")&&tags.includes("soy"))score-=100;
+if(p.diet=="vegetarian"&&["grilled tilapia","chicken pilau","beef stew"].some(v=>name.includes(v)))score-=100;
+if(p.diet=="vegan"&&["tilapia","chicken","beef","tea","pilau"].some(v=>name.includes(v)))score-=100;
+if(p.conditions.includes("celiac")&&["chapati","samosa"].some(v=>name.includes(v)))score-=100;
+if(p.dislikes.some(d=>name.includes(d.toLower())) )score-=100;
+p.likes.forEach(l=>{if(name.includes(l.toLower())){score+=3;why.push("matches something you like")}});
+p.history.forEach(h=>{if(h==m.n)score-=1.5});
+p.feedback[m.n]&&(score+=p.feedback[m.n]);
+if(p.budget==1&&m.p<=600){score+=2;why.push("matches a low budget")}
+if(/diabet|sugar/.test(q)||p.conditions.includes("diabetes")){
+if(tags.includes("light")||tags.includes("fibre")||tags.includes("protein")){score+=2;why.push("protein/fibre focused")}
+if(name.includes("pilau")||name.includes("samosa"))score-=2;
+}
+if(/pressure|salt|cholesterol|heart/.test(q)||p.conditions.includes("hypertension")||p.conditions.includes("high_cholesterol")){
+if(tags.includes("light")||tags.includes("fibre")||tags.includes("low-fat")){score+=2;why.push("lighter and lower in saturated fat")}
+if(name.includes("stew")||name.includes("samosa"))score-=1;
+}
+if(/vegetarian|vegan|fibre|fiber/.test(q)||p.diet!="none"){
+if(tags.includes("vegetarian")||name.includes("vegetable")||name.includes("fruit")){score+=2;why.push("plant-focused")}
+}
+if(/iron|anaemi|anemi|pregnan/.test(q)||p.conditions.includes("ckd")){
+if(name.includes("beef")||name.includes("fruit")){score+=1;why.push("nutrition-focused option")}
+if(p.conditions.includes("ckd"))score-=name.includes("juice")||name.includes("fruit")?1:0;
+}
+if(/protein|muscle|gym/.test(q)){if(tags.includes("protein")){score+=3;why.push("high protein")}
+ if(name.includes("tilapia")||name.includes("beef"))score+=1}
+if(/energy|hungry|hearty/.test(q)){if(name.includes("pilau")||name.includes("beef")){score+=2;why.push("hearty and satisfying")}}
+if(/vitamin|juice|drink|fruit/.test(q)){if(name.includes("juice")||name.includes("fruit")){score+=3;why.push("vitamin-rich")}}
+if(/light|calorie|weight|fat|healthy/.test(q)){if(tags.includes("light")||tags.includes("low-fat")||name.includes("vegetable")||name.includes("fruit")){score+=3;why.push("light and balanced")}}
+if(p.medications.includes("warfarin")&&(tags.includes("vitamin")||name.includes("vegetable")))score-=1;
+if(p.medications.includes("statin")&&name.includes("fruit"))score-=0.5;
+return {m,score,why};
+}).filter(x=>x.score>-100).sort((a,b)=>b.score-a.score).slice(0,3);
+
+if(!candidates.length)return "The kitchen is currently closed to these meals. Please check Menu & availability or ask me for a ready dish.";
+if(!scored.length)return "I can’t safely match that request with dishes in the current menu. Please tell me your allergies and health conditions, or ask the chef for a custom meal.";
+
+p.history.push(...scored.map(x=>x.m.n));p.history=p.history.slice(-12);
+S.queries.push({t:q,custom:/allerg|no |without|less|extra|custom|add/.test(q)});
+let intro=p.conditions.length||p.allergies.length? "Based on your remembered preferences and safety checks": "Here are my top picks";
+let r=intro+":";
+r+=scored.map((x,i)=>{const m=x.m,detail=x.why.length?x.why.join(" and "):("suitable for your request");return `<br>${i+1}. <b>${m.n}</b> — ${KES(m.p)}; ${detail}. ${m.t=="ready"?"Ready for 10-minute delivery.":"Time range: "+m.range+"."}`}).join("");
+if(p.conditions.includes("diabetes")||p.conditions.includes("hypertension")||p.conditions.includes("ckd"))r+="<br><br><b>Safety note:</b> this is general food guidance; confirm restrictions with a clinician or dietitian.";
+if(/pregnan/.test(q)||/eating disorder|calorie/.test(q))r+="<br><br><b>Please confirm with a clinician:</b> pregnancy and eating-disorder needs require individual professional advice.";
+if(/allerg|no |without|less|extra|custom|add/.test(q)){r+="<br>I’ve flagged this request for chef review before it is served.";S.alerts.push(["Info","Meal advisor customisation request: “"+q+"”"]);S.customPending=1}
+saveState();return r}
+function bot(q){
+q=q.toLowerCase().trim();
+const p=advisorProfile();
+if(/^(hi|hello|hey|good (morning|afternoon|evening)|jambo|mambo)\b/.test(q))return "Hello! I can help with Barizi menu choices, dietary preferences and preparation times. Tell me what you like, your budget, and any allergy you want noted in your profile.";
+
+const menuMention=S.menu.some(m=>m.n.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>3).some(w=>q.includes(w)));
+if(/\b(how long|how much time|preparation time|delivery time|minutes|when ready|how soon|wait)\b/.test(q)){
+const found=S.menu.find(m=>m.n.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>3).some(w=>q.includes(w)));
+return found?`${esc(found.n)} takes ${esc(found.range)}. ${found.t=="ready"?"It is marked ready now.":"It is cooked fresh for you."}`:menuMention||/food|meal|dish|menu|delivery|breakfast|lunch|dinner|snack/.test(q)?"Which dish would you like the preparation time for? I can check the current menu.":REF;
+}
+if(/recipe|how (do|to) (i )?(cook|make|prepare)|ingredients|medical advice|diagnos|treat|medicine|medication|blood pressure|diabet|cholesterol|pregnan|kidney disease|eating disorder|calorie target/.test(q))return "I can’t provide medical or recipe advice. I can only help with Barizi’s listed dishes, preferences and preparation times. For medical or ingredient questions, please check with a clinician or the chef.";
+
+let profileUpdated=false;
+if(/allerg|intoleran/.test(q)){
+["peanut","groundnut","milk","dairy","gluten","wheat","egg","fish","soy","shellfish","sesame"].forEach(a=>{if(q.includes(a))remember(p.allergies,a)});
+if(!p.allergies.length)return "Please name the allergy you want me to flag, for example peanut, milk, gluten, egg, fish, soy or sesame. I’ll still ask the chef to confirm ingredients and cross-contact.";
+profileUpdated=true;
+}
+if(/\bvegan\b/.test(q)){p.diet="vegan";profileUpdated=true}
+else if(/\bvegetarian\b|\bplant[- ]based\b/.test(q)){p.diet="vegetarian";profileUpdated=true}
+else if(/\bhalal\b/.test(q)){p.diet="halal";profileUpdated=true}
+const negative=/dislike|hate|don't like|do not like/.test(q);
+if(/\b(i like|i love|i prefer|i dislike|i hate|i don't like|i do not like)\b/.test(q)){
+["light","spicy","hearty","protein","fibre","fiber","fruit","vegetarian","vegan","halal"].forEach(w=>{if(q.includes(w))remember(negative?p.dislikes:p.likes,w)});
+S.menu.forEach(m=>{if(q.includes(m.n.toLowerCase()))remember(negative?p.dislikes:p.likes,m.n.toLowerCase())});
+profileUpdated=true;
+}
+const budgetMatch=/(?:under|below|budget(?: of)?(?: kes)?|kes)\s*(\d+)/.exec(q);
+if(budgetMatch){p.budget=Number(budgetMatch[1]);profileUpdated=true}
+else if(/\b(cheap|affordable|low budget)\b/.test(q)){p.budget=600;profileUpdated=true}
+const wantsRecommendation=/\b(recommend|suggest|what|which|show|find|order|want|looking for)\b/.test(q);
+if(profileUpdated){
+saveState();
+if(!wantsRecommendation){
+const details=[p.diet!="none"?p.diet:null,p.allergies.length?"allergy flag(s): "+p.allergies.join(", "):null,p.likes.length?"preferences: "+p.likes.join(", "):null,p.dislikes.length?"avoid: "+p.dislikes.join(", "):null,p.budget?"budget under "+KES(p.budget):null].filter(Boolean);
+return "Got it. I’ll use "+details.join("; ")+". Allergies and ingredient cross-contact are not verified in the menu, so the chef must confirm those before you order.";
+}
+}
+const health=/\b(diabet|blood sugar|hypertens|blood pressure|cholesterol|heart condition|kidney|renal|celiac|coeliac|pregnan|medication|warfarin|statin|weight loss|low sugar|low sodium|low salt|low fat|gluten free)\b/.test(q);
+if(health)return "I can’t assess whether a dish is medically suitable or advise on conditions or medication. A clinician or dietitian can advise; the chef can confirm dish ingredients. I can still check a dish’s preparation time.";
+const genericRecommendation=/^(please )?(what|which)( do you)? (recommend|suggest)\??$/.test(q);
+const food=menuMention||genericRecommendation||/food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|halal|energy|drink|juice|dish|spicy|menu|order|budget|cheap|affordable|fruit|quick|hearty|allerg|intoleran/.test(q);
+if(!food)return "I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
+if(p.allergies.length){
+S.queries.push({t:q,custom:1});saveState();
+return `I’ve saved your allergy note in this browser profile (${esc(p.allergies.join(", "))}). The menu has no verified full ingredient or cross-contact data, so I can’t responsibly label or recommend any dish as allergy-safe. Please ask the chef to confirm before ordering. I can still check dish preparation times.`;
+}
+const candidates=S.menu.filter(m=>m.ok&&(!S.kitchenClosed||m.t!="wait"));
+if(!candidates.length)return "There are no available menu items to recommend right now. Please check Menu & availability or ask the chef.";
+if(p.diet=="halal"&&!candidates.some(m=>m.tags.toLowerCase().split(",").includes("halal")))return "I can’t verify halal status from the current menu. Please ask the chef to confirm the ingredients and preparation before ordering.";
+const requested=["light","protein","fibre","fiber","spicy","hearty","fruit","drink","juice","quick","vegetarian","vegan","halal"].filter(w=>q.includes(w));
+const eligible=candidates.filter(m=>{
+const tags=m.tags.toLowerCase().split(",");
+if(p.diet=="vegetarian"||p.diet=="vegan")return tags.includes(p.diet);
+if(p.diet=="halal")return tags.includes("halal");
+return true;
+}).filter(m=>!p.dislikes.some(d=>m.n.toLowerCase().includes(d)||m.tags.toLowerCase().includes(d)))
+.filter(m=>!p.budget||m.p<=p.budget);
+if(!eligible.length)return `I can’t verify an available dish matching your saved ${p.diet!="none"?esc(p.diet)+" ": ""}diet and budget. Please ask the chef to confirm ingredients.`;
+const ranked=eligible.map(m=>{
+const tags=m.tags.toLowerCase().split(",");
+let score=0;
+requested.forEach(w=>{if(tags.includes(w)||m.n.toLowerCase().includes(w))score+=3});
+p.likes.forEach(w=>{if(m.n.toLowerCase().includes(w)||tags.includes(w))score+=2});
+if(p.history.includes(m.n))score-=1;
+return {m,score,tags};
+}).sort((a,b)=>b.score-a.score).slice(0,3);
+p.history.push(ranked[0].m.n);p.history=p.history.slice(-8);saveState();
+const lines=ranked.map(({m,tags},index)=>{
+const reasons=requested.filter(w=>tags.includes(w)||m.n.toLowerCase().includes(w));
+const why=reasons.length?"matches the menu label"+(reasons.length>1?"s ":" ")+reasons.map(esc).join(", "):"is currently available";
+return `<div style="margin:8px 0"><b>${index+1}. ${esc(m.n)}</b> — ${KES(m.p)}<br>${why}. ${m.t=="ready"?"Ready now;":"Preparation: "+esc(m.range)+"."}<br><button type="button" class="p" data-a="advisorOrder" data-i="${m.id}">Add to My order</button></div>`;
+}).join("");
+return `Based on the available menu and your preferences, here are options:<br>${lines}<small>Recommendations use menu labels only; they are not medical or allergy-safety advice. Please confirm ingredients with the chef if needed.</small>`;
+}
 /* CHEF */
 function vChef(){const T=tabs([["orders","Orders"],["menu","Menu & availability"]]);
 if(S.tab=="menu")return T+`<label class="row"><input type="checkbox" data-a="kc" ${S.kitchenClosed?"checked":""}> Kitchen partial closure (hides wait-up menu from customers)</label><div class="scroll"><table><tr><th>Dish</th><th>Type</th><th>Time range</th><th>Available</th></tr>${S.menu.map(m=>`<tr><td>${m.n}</td><td>${m.t}</td><td><input size="9" value="${m.range}" data-a="rng" data-i="${m.id}"></td><td><input type="checkbox" ${m.ok?"checked":""} data-a="av" data-i="${m.id}"></td></tr>`).join("")}</table></div>`;
@@ -136,7 +284,8 @@ if(a=="pay"){S.phone=$("#ph").value;S.loc=$("#loc").value;if(!S.loc.trim()||S.ph
 const total=S.cart.reduce((s,c)=>s+c.p,0),due=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p*.2,0),paid=total-due,id="BB"+S.nid++;
 const n={id,items:[...S.cart],total,paid:P(paid),due:P(due),status:"placed",phone:S.phone,loc:S.loc,custom:$("#cus").value,prog:0,paidAt:Date.now(),createdAt:Date.now(),customerUsername:user.username,customerName:user.name};S.orders.push(n);addLedgerEntry("payment",n,n.paid,"received");S.cart=[];S.tab="track";sms(n,"Order "+id+" accepted. Paid "+KES(n.paid)+".");if(n.custom){S.customPending=1;S.alerts.push(["Info","Custom note on "+id+": "+n.custom])}}
 if(a=="confirm"){o.status="done";const r=S.riders.find(r=>r.n==o.rider);if(r)r.done++;if(o.due)addLedgerEntry("balance payment",o,o.due,"received");sms(o,"Thank you! Order "+o.id+" completed.")}
-if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v.replace(/</g,"&lt;")});S.chat.push({b:1,t:bot(v)})}
+if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to payment.")}
+if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v});S.chat.push({b:1,t:bot(v)})}
 if(a=="rec")toast("Reception will call you about “"+i+"”.");
 if(a=="kc")S.kitchenClosed=el.checked;
 if(a=="rng")S.menu.find(m=>m.id==i).range=el.value;
