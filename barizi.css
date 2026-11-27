@@ -20,6 +20,22 @@ main{max-width:980px;margin:0 auto;padding:14px}
 .tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.tabs button{white-space:nowrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.customer-menu-background,.customer-order-background,.customer-tracking-background{padding:clamp(16px,3vw,28px);border-radius:18px;background-color:#304943;background-position:center;background-size:cover;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,.2)}
+.customer-menu-background{background-image:linear-gradient(rgba(8,24,21,.68),rgba(8,24,21,.48)),url("barizi pics/customer-menu-background.png")}
+.customer-order-background{background-image:linear-gradient(rgba(8,24,21,.72),rgba(8,24,21,.6)),url("barizi pics/customer-order-background.jpg")}
+.customer-tracking-background{background-image:linear-gradient(rgba(8,24,21,.55),rgba(8,24,21,.68)),url("barizi pics/customer-order-tracking-background.jpg")}
+.customer-menu-background .mut,.customer-order-background .mut{color:rgba(255,255,255,.86)}
+.customer-tracking-background .card{background:rgba(255,255,255,.84);color:#142522;border:1px solid rgba(255,255,255,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.customer-tracking-background .mut{color:#425a55}
+.customer-tracking-background>p{color:#fff}
+.offer-card{padding:0;overflow:hidden}
+.offer-card h3{margin:0;padding:12px 14px 8px;color:var(--pri);font-size:19px}
+.offer-card img{display:block;width:100%;height:240px;object-fit:cover}
+.offer-card:not(.service-card):nth-child(3) img{object-position:center 68%}
+.offer-card p{margin:0;padding:10px 14px 14px;color:var(--mut)}
+.service-card img{height:240px}
+.service-card-details{padding:0 14px 14px}
+.service-card-details p{margin:0 0 10px;padding:0}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--line);margin:2px 4px 2px 0}
 .tag.fast{background:var(--sun);color:#3a2a00}.tag.bad{background:var(--bad);color:#fff}.tag.ok{background:var(--ok);color:#fff}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
@@ -30,6 +46,11 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 #toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:grid;gap:6px;pointer-events:none;z-index:9}
 #toast div{background:var(--ink);color:var(--bg);padding:9px 12px;border-radius:10px;max-width:520px}
 .chat{height:300px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.customer-advisor-background{padding:clamp(16px,3vw,28px);border-radius:18px;background-color:#eee3cf;background-image:linear-gradient(rgba(255,255,255,.2),rgba(255,255,255,.2)),url("barizi pics/ai-diet-advisor-conversation-background.png");background-position:center;background-size:cover;box-shadow:0 12px 32px rgba(0,0,0,.2)}
+.customer-advisor-background .chat{background:rgba(255,255,255,.28);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+.customer-advisor-background .m.b{background:rgba(255,255,255,.92);color:#142522}
+.customer-advisor-background .m.u{background:rgba(15,76,74,.92);color:#fff}
+.customer-advisor-background> .mut{padding:10px;border-radius:10px;background:rgba(255,255,255,.82)}
 .m{padding:7px 11px;border-radius:12px;max-width:85%}.m.b{background:var(--card);border:1px solid var(--line)}.m.u{background:var(--pri);color:var(--onpri);align-self:flex-end}
 .route{position:relative;height:56px;border-radius:10px;background:var(--bg);border:1px solid var(--line);margin:8px 0}
 .route i{position:absolute;top:26px;left:4%;right:4%;height:4px;background:var(--line)}
