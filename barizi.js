@@ -61,9 +61,6 @@ const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on"
 const O=id=>S.orders.find(o=>o.id==id),st={placed:"Sent to kitchen",preparing:"Being prepared",packed:"Packed & scanned, waiting at gate",enroute:"On the way",delivered:"Delivered, please confirm",done:"Completed",cancelled:"Cancelled by chef"};
 function addLedgerEntry(type,o,amt,status,relatedEntry){const now=Date.now(),entry={id:"LE"+now+"-"+S.ledger.length,order:o.id,type,amt:P(amt),status,timestamp:new Date(now).toISOString(),day:localDay(now),customerUsername:o.customerUsername||"",customer:o.customerName||"Customer",phone:o.phone||"",items:o.items.map(i=>i.n).join(", "),orderTotal:o.total};if(relatedEntry)entry.relatedEntry=relatedEntry;S.ledger.push(entry);return entry}
 function reversalStatus(entry){const decisions=S.ledger.filter(l=>l.relatedEntry==entry.id).sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));return decisions.length?decisions[decisions.length-1].status:entry.status}
-function renderLogin(message){const role=ROLE_NAMES[PAGE]||"User",accessNote=PAGE=="customer"?"":"Staff accounts are created by the admin. Ask the admin for your sign-in details.";$("#roles").innerHTML="";$("#app").innerHTML=`<div class="card auth-card"><h2>${role} sign in</h2><p class="mut">Sign in to open only your ${role.toLowerCase()} page. Accounts and data are stored in this browser and are not secure for real customer or payment information.</p>${message?`<p class="alert" role="alert">${esc(message)}</p>`:""}<form id="loginForm"><label>Username<br><input name="username" autocomplete="username" required></label><p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p><button class="p" type="submit">Sign in</button></form>${PAGE=="customer"?`<hr><h3>New customer?</h3><form id="registerForm"><label>Your name<br><input name="name" autocomplete="name" required></label><p><label>Choose a username<br><input name="username" autocomplete="username" required></label></p><p><label>Create a password (6+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="6" required></label></p><button type="submit">Create customer account</button></form>`:""}${accessNote?`<p class="mut">${accessNote}</p>`:""}</div>`;$("#loginForm").onsubmit=e=>{e.preventDefault();signIn(e.currentTarget)};const form=$("#registerForm");if(form)form.onsubmit=e=>{e.preventDefault();registerCustomer(e.currentTarget)}}
-function signIn(form){const username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value,u=S.users.find(x=>String(x.username||"").toLowerCase()==username&&x.password==password&&roleKey(x.role)==PAGE);if(!u){renderLogin("Username or password is not valid for this page.");return}try{sessionStorage.setItem("barizi-session",JSON.stringify({username:u.username,role:PAGE,name:u.n}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; sign-in cannot continue.");return}if(PAGE=="customer"){S.cart=(S.customerCarts[u.username]||[]).slice();const p=S.customerProfiles[u.username]||{};S.phone=p.phone||"0712 345 678";S.loc=p.loc||"";S.chat=S.customerChats[u.username]||WELCOME_CHAT.slice();S.advisorProfile=S.customerAdvisor[u.username]||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}saveState();render()}
-function registerCustomer(form){const name=form.elements.name.value.trim(),username=form.elements.username.value.trim().toLowerCase(),password=form.elements.password.value;if(!name||!username||password.length<6){renderLogin("Enter your name, username, and a password of at least 6 characters.");return}if(S.users.some(u=>String(u.username||"").toLowerCase()==username)){renderLogin("That username is already in use.");return}const u={n:name,role:"Customer",username,password,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};S.users.push(u);try{sessionStorage.setItem("barizi-session",JSON.stringify({username,role:PAGE,name}))}catch(error){console.error("Could not save sign-in session.",error);renderLogin("Browser session storage is unavailable; account creation cannot continue.");return}S.cart=(S.customerCarts[username]||[]).slice();S.chat=S.customerChats[username]||WELCOME_CHAT.slice();S.advisorProfile=S.customerAdvisor[username]||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}};saveState();render()}
 function checkFraud(){const f=[];const by={};
 S.orders.forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["High","Large order "+o.id+" ("+KES(o.total)+") needs verification"])});
 Object.entries(by).forEach(([p,c])=>{if(c>=4)f.push(["Medium","Phone "+p+" placed "+c+" orders, possible card testing / abuse"])});
@@ -71,7 +68,7 @@ const rv=S.ledger.filter(l=>l.type=="reversal");if(rv.length>=3)f.push(["High","
 rv.forEach(l=>{const o=O(l.order);if(o&&Date.now()-o.paidAt>864e5)f.push(["High","Reversal on "+l.order+" is past the 24h window"]);if(l.amt!=P(o.paid*.8))f.push(["High","Reversal amount on "+l.order+" is not 80% of the amount received"])});
 S.ledger.filter(l=>l.type=="payment"&&l.amt<=0).forEach(l=>f.push(["High","Zero/negative payment on "+l.order]));
 if(f.length)S.alerts=f;return S.alerts}
-function render(){const user=sessionUser(),a=$("#app");if(!user){renderLogin();return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
+function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t)}};
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat")};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
@@ -88,14 +85,21 @@ if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser(
 ${o.status=="cancelled"?`<p>The chef cancelled this order. Your refund of ${KES(o.paid*.8)} (80% of amount paid) is awaiting accounts approval within 24 hours.</p>`:""}
 ${["enroute","delivered"].includes(o.status)?`<div class="route"><i></i><b style="left:4%">🏨</b><b style="left:96%">📍</b><b style="left:${4+o.prog*.92}%">🏍️</b></div><div class="mut">Rider: ${esc(o.rider)} · ${P((100-o.prog)/10)} min away</div>`:o.status=="packed"?`<p class="mut">Tracking starts once the gate officer clears your rider.</p>`:""}
 ${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${o.id}">I received my order${o.due?" &amp; paid the balance":""}</button>`:""}</div>`).join(""):`<p>No orders yet.</p>`)+`</section>`}
-if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="e.g. I am vegetarian and want a light meal" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can use the current menu, prices, availability and preparation times. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice. This page can’t access Chrome searches or Chrome AI Mode.</p></section>`;
+if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
 if(S.tab=="offers")return T+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map((offer,i)=>{const visual=OFFER_VISUALS[i];if(!visual)return `<div class="card">${esc(offer)}</div>`;const details=String(offer).replace(/^[^,:]+[:,]\s*/,"");return `<article class="card offer-card"><h3>${visual.title}</h3><img src="${visual.image}" alt="${visual.alt}"><p>${esc(details)}</p></article>`}).join("")}</div>`;
 return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map((service,i)=>{const visual=SERVICE_VISUALS[i];if(!visual)return `<div class="card"><b>${esc(service)}</b><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div>`;return `<article class="card offer-card service-card"><h3>${esc(service)}</h3><img src="${visual.image}" alt="${visual.alt}"><div class="service-card-details"><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div></article>`}).join("")}</div>`}
 function card(m){const off=!m.ok||(S.kitchenClosed&&m.t=="wait");return `<div class="card"><div class="row sp"><b>${m.n}</b><span class="price">${KES(m.p)}</span></div><div>${m.tags.split(",").map(t=>`<span class="tag">${t}</span>`).join("")}</div><div class="row sp" style="margin-top:6px"><span class="tag ${m.t=="ready"?"fast":""}">${m.t=="ready"?"Ready · 10 min":"Cooked in "+m.range}</span>${off?`<span class="tag bad">Unavailable</span>`:`<button data-a="add" data-i="${m.id}">Add</button>`}</div></div>`}
 /* CHAT BOT: rule-based, food and diet only */
 const REF="I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
-function advisorProfile(){S.advisorProfile=Object.assign({allergies:[],diet:"none",likes:[],dislikes:[],budget:null,history:[],feedback:{}},S.advisorProfile||{});["allergies","likes","dislikes","history"].forEach(k=>{if(!Array.isArray(S.advisorProfile[k]))S.advisorProfile[k]=[]});if(!S.advisorProfile.feedback||typeof S.advisorProfile.feedback!="object")S.advisorProfile.feedback={};return S.advisorProfile}
+function advisorProfile(){S.advisorProfile=Object.assign({allergies:[],conditions:[],medications:[],diet:"none",likes:[],dislikes:[],budget:null,history:[],feedback:{}},S.advisorProfile||{});["allergies","conditions","medications","likes","dislikes","history"].forEach(k=>{if(!Array.isArray(S.advisorProfile[k]))S.advisorProfile[k]=[]});if(!S.advisorProfile.feedback||typeof S.advisorProfile.feedback!="object")S.advisorProfile.feedback={};return S.advisorProfile}
 function remember(set,value){if(!set.includes(value))set.push(value)}
+function advisorMenuMatches(q){
+const words=new Set(q.match(/[a-z0-9]+/g)||[]);
+return S.menu.map(m=>{
+const name=m.n.toLowerCase(),terms=name.match(/[a-z0-9]+/g)||[],matches=terms.filter(w=>w.length>2&&words.has(w)).length;
+return {m,matches,exact:q.includes(name)};
+}).filter(x=>x.exact||x.matches>0).sort((a,b)=>Number(b.exact)-Number(a.exact)||b.matches-a.matches||b.m.n.length-a.m.n.length);
+}
 function legacyBot(q){
 q=q.toLowerCase().trim();
 const p=advisorProfile();
@@ -120,8 +124,8 @@ if(/kidney/.test(q)||/ckd/.test(q)){remember(p.conditions,"ckd")}
 if(/warfarin/.test(q)){remember(p.medications,"warfarin")}
 if(/statin/.test(q)){remember(p.medications,"statin")}
 
-if(/\b(i like|prefer|i love)\b/.test(q)){const known=S.menu.map(m=>m.n).find(n=>q.includes(n.toLowerCase()))||S.menu.map(m=>m.n.split(/\s+/)[0].toLower()).find(w=>q.includes(w));if(known){remember(p.likes,known);return "Got it. I’ll give preferred dishes a higher score on future suggestions."}}
-if(/\b(i dislike|i don't like|i do not like|no \w+)\b/.test(q)){S.menu.map(m=>m.n).filter(n=>q.includes(n.toLower())).forEach(n=>remember(p.dislikes,n));return "Understood. I’ll avoid dishes you have marked as disliked."}
+if(/\b(i like|prefer|i love)\b/.test(q)){const known=S.menu.map(m=>m.n).find(n=>q.includes(n.toLowerCase()))||S.menu.map(m=>m.n.split(/\s+/)[0].toLowerCase()).find(w=>q.includes(w));if(known){remember(p.likes,known);return "Got it. I’ll give preferred dishes a higher score on future suggestions."}}
+if(/\b(i dislike|i don't like|i do not like|no \w+)\b/.test(q)){S.menu.map(m=>m.n).filter(n=>q.includes(n.toLowerCase())).forEach(n=>remember(p.dislikes,n));return "Understood. I’ll avoid dishes you have marked as disliked."}
 if(/budget|cheap|affordable|under (kes )?([0-9]+)/.test(q)){const amount=/(?:under (?:kes )?|budget(?: of)?(?: kes)? )(\d+)/.exec(q);p.budget=amount&&Number(amount[1])<900?1:2;return "I’ve noted your budget preference and will score lower-priced dishes more highly."}
 
 const food=/food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|sugar|diabet|pressure|cholesterol|weight|energy|iron|allerg|salt|fat|calorie|vitamin|drink|juice|healthy|dish|spicy|stomach|ulcer|pregnan|gym|recommend|suggest|kidney|celiac|gluten|warfarin|statin/.test(q);
@@ -130,7 +134,7 @@ if(!food)return "Tell me what matters to you: for example “I’m vegetarian”
 const candidates=S.menu.filter(m=>m.ok&&(m.t!="wait"||!S.kitchenClosed));
 const scored=candidates.map(m=>{
 let score=0,why=[];
-const name=m.n.toLower(),tags=m.tags.toLower();
+const name=m.n.toLowerCase(),tags=m.tags.toLowerCase();
 if(p.allergies.includes("fish")&&name.includes("tilapia"))score-=100;
 if(p.allergies.includes("milk")&&(name.includes("tea")||name.includes("milk")))score-=100;
 if(p.allergies.includes("gluten")&&(name.includes("chapati")||name.includes("samosa")))score-=100;
@@ -140,8 +144,8 @@ if(p.allergies.includes("soy")&&tags.includes("soy"))score-=100;
 if(p.diet=="vegetarian"&&["grilled tilapia","chicken pilau","beef stew"].some(v=>name.includes(v)))score-=100;
 if(p.diet=="vegan"&&["tilapia","chicken","beef","tea","pilau"].some(v=>name.includes(v)))score-=100;
 if(p.conditions.includes("celiac")&&["chapati","samosa"].some(v=>name.includes(v)))score-=100;
-if(p.dislikes.some(d=>name.includes(d.toLower())) )score-=100;
-p.likes.forEach(l=>{if(name.includes(l.toLower())){score+=3;why.push("matches something you like")}});
+if(p.dislikes.some(d=>name.includes(d.toLowerCase())) )score-=100;
+p.likes.forEach(l=>{if(name.includes(l.toLowerCase())){score+=3;why.push("matches something you like")}});
 p.history.forEach(h=>{if(h==m.n)score-=1.5});
 p.feedback[m.n]&&(score+=p.feedback[m.n]);
 if(p.budget==1&&m.p<=600){score+=2;why.push("matches a low budget")}
@@ -187,12 +191,31 @@ q=q.toLowerCase().trim();
 const p=advisorProfile();
 if(/^(hi|hello|hey|good (morning|afternoon|evening)|jambo|mambo)\b/.test(q))return "Hello! I can help with Barizi menu choices, dietary preferences and preparation times. Tell me what you like, your budget, and any allergy you want noted in your profile.";
 
-const menuMention=S.menu.some(m=>m.n.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>3).some(w=>q.includes(w)));
+const menuMatches=advisorMenuMatches(q),menuMention=menuMatches.length>0;
 if(/\b(how long|how much time|preparation time|delivery time|minutes|when ready|how soon|wait)\b/.test(q)){
-const found=S.menu.find(m=>m.n.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>3).some(w=>q.includes(w)));
+const found=menuMatches[0]&&menuMatches[0].m;
 return found?`${esc(found.n)} takes ${esc(found.range)}. ${found.t=="ready"?"It is marked ready now.":"It is cooked fresh for you."}`:menuMention||/food|meal|dish|menu|delivery|breakfast|lunch|dinner|snack/.test(q)?"Which dish would you like the preparation time for? I can check the current menu.":REF;
 }
 if(/recipe|how (do|to) (i )?(cook|make|prepare)|ingredients|medical advice|diagnos|treat|medicine|medication|blood pressure|diabet|cholesterol|pregnan|kidney disease|eating disorder|calorie target/.test(q))return "I can’t provide medical or recipe advice. I can only help with Barizi’s listed dishes, preferences and preparation times. For medical or ingredient questions, please check with a clinician or the chef.";
+if(/\b(price|cost|how much)\b/.test(q)){
+if(menuMatches.length>1&&menuMatches[0].matches==menuMatches[1].matches&&!menuMatches[0].exact)return `Which dish do you mean: ${menuMatches.slice(0,3).map(x=>esc(x.m.n)).join(", ")}?`;
+const found=menuMatches[0]&&menuMatches[0].m;
+return found?`${esc(found.n)} costs ${KES(found.p)}. ${found.ok&&(found.t!="wait"||!S.kitchenClosed)?`It is available now; ${found.t=="ready"?"ready in about 10 minutes":`preparation is ${esc(found.range)}`}.`:"It is not currently available."}`:"Which dish’s price would you like me to check?";
+}
+if(/\b(menu|available|availability|in stock)\b/.test(q)){
+if(p.allergies.length&&/\b(safe|suitable|recommend|recommendation|suggest)\b/.test(q))return `I’ve saved your allergy note (${esc(p.allergies.join(", "))}). The menu has no verified full ingredient or cross-contact data, so I can’t responsibly label or recommend any dish as allergy-safe. Please ask the chef to confirm before ordering.`;
+if(menuMention&&/\b(available|availability|in stock)\b/.test(q)&&!/\b(menu|show|list)\b/.test(q)){
+const found=menuMatches[0].m;
+return `${esc(found.n)} is ${found.ok&&(found.t!="wait"||!S.kitchenClosed)?"available":"not currently available"}${found.ok&&(found.t!="wait"||!S.kitchenClosed)?`; ${found.t=="ready"?"ready in about 10 minutes":`preparation is ${esc(found.range)}`}`:""}.`;
+}
+const available=S.menu.filter(m=>m.ok&&(m.t!="wait"||!S.kitchenClosed));
+return available.length?`Available now:<br>${available.map(m=>`<b>${esc(m.n)}</b> — ${KES(m.p)}; ${m.t=="ready"?"ready in about 10 minutes":esc(m.range)}.`).join("<br>")}<br><small>Menu labels do not verify ingredients or allergy cross-contact; ask the chef if you need that confirmed.</small>`:"There are no available menu items right now. Please ask the chef.";
+}
+if(/\b(where|track|status|update|progress)\b.*\b(order|delivery)\b|\b(order|delivery)\b.*\b(status|progress|update)\b/.test(q)){
+const own=S.orders.filter(o=>o.customerUsername==sessionUser().username).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+if(!own.length)return "There are no orders on your account yet. Once you place an order, I can check its status here.";
+return own.slice(0,3).map(o=>`<b>${esc(o.id)}</b> — ${esc(st[o.status]||o.status)}. ${o.status=="enroute"?`Rider ${esc(o.rider||"assigned")} is on the way (${Math.round(o.prog||0)}% route progress).`:o.status=="packed"?"Your order is waiting at the gate.":o.status=="delivered"?"Please confirm receipt in Orders & tracking.":""}<br><small>${o.items.map(item=>esc(item.n)).join(", ")}</small>`).join("<br><br>");
+}
 
 let profileUpdated=false;
 if(/allerg|intoleran/.test(q)){
@@ -203,8 +226,8 @@ profileUpdated=true;
 if(/\bvegan\b/.test(q)){p.diet="vegan";profileUpdated=true}
 else if(/\bvegetarian\b|\bplant[- ]based\b/.test(q)){p.diet="vegetarian";profileUpdated=true}
 else if(/\bhalal\b/.test(q)){p.diet="halal";profileUpdated=true}
-const negative=/dislike|hate|don't like|do not like/.test(q);
-if(/\b(i like|i love|i prefer|i dislike|i hate|i don't like|i do not like)\b/.test(q)){
+const negative=/dislike|hate|don't like|do not like|didn't like|did not like/.test(q);
+if(/\b(i like|i liked|i love|i loved|i enjoy|i prefer|i dislike|i hate|i don't like|i do not like|i didn't like|i did not like)\b/.test(q)){
 ["light","spicy","hearty","protein","fibre","fiber","fruit","vegetarian","vegan","halal"].forEach(w=>{if(q.includes(w))remember(negative?p.dislikes:p.likes,w)});
 S.menu.forEach(m=>{if(q.includes(m.n.toLowerCase()))remember(negative?p.dislikes:p.likes,m.n.toLowerCase())});
 profileUpdated=true;
@@ -223,7 +246,7 @@ return "Got it. I’ll use "+details.join("; ")+". Allergies and ingredient cros
 const health=/\b(diabet|blood sugar|hypertens|blood pressure|cholesterol|heart condition|kidney|renal|celiac|coeliac|pregnan|medication|warfarin|statin|weight loss|low sugar|low sodium|low salt|low fat|gluten free)\b/.test(q);
 if(health)return "I can’t assess whether a dish is medically suitable or advise on conditions or medication. A clinician or dietitian can advise; the chef can confirm dish ingredients. I can still check a dish’s preparation time.";
 const genericRecommendation=/^(please )?(what|which)( do you)? (recommend|suggest)\??$/.test(q);
-const food=menuMention||genericRecommendation||/food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|halal|energy|drink|juice|dish|spicy|menu|order|budget|cheap|affordable|fruit|quick|hearty|allerg|intoleran/.test(q);
+const food=menuMention||genericRecommendation||/\b(recommend|recommendation|suggest)\b|food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|halal|energy|drink|juice|dish|spicy|menu|order|budget|cheap|affordable|fruit|quick|hearty|allerg|intoleran/.test(q);
 if(!food)return "I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
 if(p.allergies.length){
 S.queries.push({t:q,custom:1});saveState();
