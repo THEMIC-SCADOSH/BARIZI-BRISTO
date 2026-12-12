@@ -2,23 +2,6 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1a1c;--card:#142a2d;--ink:#e6f1ef;--mut:#92abaa;--pri:#4fb7ae;--onpri:#06201f;--line:#26454a;--bad:#ff8a80;--ok:#6fd6a0}}
 *{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
-body::before{
-content:"THEMIC CLOUD";
-position:fixed;
-left:50%;
-top:50%;
-z-index:1000;
-pointer-events:none;
-transform:translate(-50%, -50%) rotate(-28deg);
-white-space:nowrap;
-font-family:Fraunces,Georgia,serif;
-font-size:clamp(42px,8vw,92px);
-font-weight:800;
-letter-spacing:.12em;
-color:rgba(15,76,74,.07);
-text-shadow:0 1px 0 rgba(255,255,255,.12);
-user-select:none
-}
 body::after{
 content:"ART BY THEMIC  /  COPYRIGHT © 2026 THEMIC CLOUD";
 position:fixed;
@@ -40,8 +23,8 @@ letter-spacing:.16em;
 line-height:1.6;
 user-select:none
 }
-@media(max-width:600px){body::before{font-size:34px;letter-spacing:.08em}body::after{right:50%;transform:translateX(50%);max-width:calc(100% - 24px);white-space:nowrap;font-size:8px}}
-@media print{body::before{opacity:.5}body::after{position:fixed}}
+@media(max-width:600px){body::after{right:50%;transform:translateX(50%);max-width:calc(100% - 24px);white-space:nowrap;font-size:8px}}
+@media print{body::after{position:fixed}}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;margin:.2em 0}
 header{background:var(--pri);color:var(--onpri);padding:14px 16px}
 header h1{font-size:24px;margin:0}header small{opacity:.85}
