@@ -11,82 +11,104 @@
 <video id="loginVideo" class="login-video" autoplay loop playsinline aria-hidden="true">
   <source src="barizi pics/login-background.mp4" type="video/mp4">
 </video>
-<header class="login-header"><div><h1>Barizi Bristo</h1><small>Resort food &amp; drinks delivery system🚗</small></div><button id="audioToggle" class="audio-toggle" type="button" aria-pressed="true">Mute video</button></header>
+<header class="login-header">
+  <div><h1>Barizi Bristo</h1><small>Resort food &amp; drinks delivery system</small></div>
+  <button id="audioToggle" class="audio-toggle" type="button" aria-pressed="true">Mute video</button>
+</header>
 <main id="app"></main>
 <div id="toast" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
 <script>
-const $=s=>document.querySelector(s);
-const SESSION="barizi-session",STATE="barizi-system-state";
+const $=s=>document.querySelector(s),db=window.bariziSupabase;
 const PAGES={customer:"customer.html",chef:"chef.html",gate:"gate.html",rider:"rider.html",accountant:"accountant.html",admin:"admin.html"};
-const NAMES={customer:"Customer",chef:"Chef / Kitchen",gate:"Gate",rider:"Rider",accountant:"Accountant",admin:"Admin"};
-const DEFAULTS=[["Chef Juma","Chef","chef","chef123"],["Mary (Accounts)","Accountant","accounts","accounts123"],["Gate Officer","Gate","gate","gate123"],["Brian Otieno","Rider","rider","rider123"],["Barizi Admin","Admin","admin","admin123"]];
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function roleKey(r){return Object.keys(NAMES).find(k=>NAMES[k].toLowerCase()==String(r).toLowerCase()||k==String(r).toLowerCase())||""}
-function readState(){try{return JSON.parse(localStorage.getItem(STATE)||"null")||{}}catch(e){console.error("Could not read saved data.",e);return {}}}
-function allUsers(){
-  const users=(readState().users||[]).map(u=>({...u}));
-  DEFAULTS.forEach(([n,role,username,password])=>{
-    let u=users.find(x=>x.username==username||x.n==n);
-    if(!u){u={n,role};users.push(u)}
-    u.username=u.username||username;u.password=u.password||password;
-  });
-  return users;
+const roleFor=user=>{const role=String(user.app_metadata&&user.app_metadata.barizi_role||"customer").toLowerCase();return PAGES[role]?role:"customer"};
+try{
+  sessionStorage.removeItem("barizi-session");
+  const cached=JSON.parse(localStorage.getItem("barizi-system-state")||"null");
+  if(cached&&Object.prototype.hasOwnProperty.call(cached,"users")){
+    delete cached.users;
+    localStorage.setItem("barizi-system-state",JSON.stringify(cached));
+  }
+}catch(error){console.error("Could not remove obsolete browser-stored credentials.",error)}
+
+async function go(user){
+  const {data:profile,error}=await db.from("profiles").select("display_name").eq("id",user.id).maybeSingle();
+  if(error)throw error;
+  if(!profile)throw new Error("Your account profile is not ready. Confirm your email, then sign in again.");
+  location.replace(PAGES[roleFor(user)]);
 }
-function current(){try{return JSON.parse(sessionStorage.getItem(SESSION)||"null")}catch(e){return null}}
-function go(u){
-  const key=roleKey(u.role);
-  if(!PAGES[key]){show("This account has no page assigned.");return}
-  try{sessionStorage.setItem(SESSION,JSON.stringify({username:u.username,role:key,name:u.n}))}
-  catch(e){console.error(e);show("Browser session storage is unavailable; sign-in cannot continue.");return}
-  location.href=PAGES[key];
-}
-function show(msg){
-  const cur=current(),k=cur&&PAGES[cur.role]?cur.role:"";
-  $("#app").innerHTML=`<div class="card auth-card">
-  <h2>Sign in</h2>
-  <p class="mut">One sign-in for customers and staff. Access is routed to the page assigned to your account.<br>WELCOME OUR ESTEEMED CUSTOMER😘</br></p>
-  ${k?`<div class="card" style="margin-bottom:10px"><div>Already signed in as <b>${esc(cur.name)}</b> (${NAMES[k]}).</div><div class="row" style="margin-top:6px"><a href="${PAGES[k]}"><button class="p" type="button">Continue to ${NAMES[k]} page</button></a><button type="button" id="out">Sign out</button></div></div>`:""}
-  ${msg?`<p class="alert" role="alert">${esc(msg)}</p>`:""}
-  <form id="f"><label>Username<br><input name="username" autocomplete="username" required autofocus></label>
-  <p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p>
-  <p><a href="reset-password.html">Forgot your password?</a></p>
-  <button class="p" type="submit">Sign in</button></form>
-  <div class="row" style="margin-top:10px"><button type="button" id="newCustomer" aria-haspopup="dialog">Create customer account</button><span class="mut">SERVING MEALS AT YOUR OWN TASTE AND PREFERENCE. ORDER AND ENJOY BEAUTIFUL😍🍛🍛🍲 MEALS </span></div>
-  <dialog id="newCustomerDialog" class="auth-card" aria-labelledby="newCustomerTitle">
-  <div class="row sp"><h2 id="newCustomerTitle">Create a customer account</h2><button type="button" id="closeNewCustomer">Close</button></div>
-  <p class="mut">This form creates customer accounts only. For staff access, ask the admin to create your account.</p>
-  <p id="signupError" class="alert" role="alert" hidden></p>
-  <form id="r"><label>Your name<br><input name="name" autocomplete="name" required></label>
-  <p><label>Choose a username<br><input name="username" autocomplete="username" required></label></p>
-  <p><label>Create a password (6+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="6" required></label></p>
-  <button class="p" type="submit">Create customer account</button></form>
-  </dialog></div>`;
-  $("#f").onsubmit=e=>{
+
+function show(message="",success=false){
+  $("#app").innerHTML=`<section class="card auth-card">
+    <h2>Sign in</h2>
+    <p class="mut">Sign in securely to Barizi Bristo.</p>
+    ${message?`<p class="${success?"mut":"alert"}" role="${success?"status":"alert"}">${esc(message)}</p>`:""}
+    <form id="signInForm">
+      <label>Email<br><input name="email" type="email" autocomplete="email" required autofocus></label>
+      <p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p>
+      <p><a href="reset-password.html">Forgot your password?</a></p>
+      <button class="p" type="submit">Sign in</button>
+    </form>
+    <p><button id="newCustomer" type="button">Create customer account</button></p>
+    <dialog id="newCustomerDialog" class="auth-card" aria-labelledby="newCustomerTitle">
+      <div class="row sp"><h2 id="newCustomerTitle">Create a customer account</h2><button id="closeNewCustomer" type="button">Close</button></div>
+      <p class="mut">Self-registration creates customer accounts only. Staff roles are assigned by the system administrator.</p>
+      <p id="signupError" class="alert" role="alert" hidden></p>
+      <form id="signUpForm">
+        <label>Your name<br><input name="name" autocomplete="name" required></label>
+        <p><label>Email<br><input name="email" type="email" autocomplete="email" required></label></p>
+        <p><label>Create a password (8+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="8" required></label></p>
+        <button class="p" type="submit">Create customer account</button>
+      </form>
+    </dialog>
+  </section>`;
+
+  $("#signInForm").onsubmit=async e=>{
     e.preventDefault();
-    const f=e.currentTarget,un=f.elements.username.value.trim().toLowerCase(),pw=f.elements.password.value;
-    const u=allUsers().find(x=>String(x.username||"").toLowerCase()==un&&x.password==pw);
-    if(!u){show("Username or password is not valid.");return}
-    go(u);
+    const form=e.currentTarget,button=form.querySelector('button[type="submit"]');
+    button.disabled=true;
+    try{
+      const {data,error}=await db.auth.signInWithPassword({email:form.elements.email.value.trim(),password:form.elements.password.value});
+      if(error)throw error;
+      await go(data.user);
+    }catch(error){
+      console.error("Sign-in failed.",error);
+      show("Sign-in failed. Check your email and password, and confirm your email address.");
+    }finally{
+      if(button.isConnected)button.disabled=false;
+    }
   };
-  $("#r").onsubmit=e=>{
+
+  $("#signUpForm").onsubmit=async e=>{
     e.preventDefault();
-    const f=e.currentTarget,name=f.elements.name.value.trim(),un=f.elements.username.value.trim().toLowerCase(),pw=f.elements.password.value;
-    if(!name||!un||pw.length<6){$("#signupError").textContent="Enter your name, username, and a password of at least 6 characters.";$("#signupError").hidden=false;return}
-    if(allUsers().some(x=>String(x.username||"").toLowerCase()==un)){$("#signupError").textContent="That username is already in use.";$("#signupError").hidden=false;return}
-    const st=readState();
-    st.users=st.users||allUsers();
-    const u={n:name,role:"Customer",username:un,password:pw,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};
-    st.users.push(u);
-    try{localStorage.setItem(STATE,JSON.stringify(st))}
-    catch(err){console.error(err);$("#signupError").textContent="Could not save your account; enable browser storage.";$("#signupError").hidden=false;return}
-    go(u);
+    const form=e.currentTarget,errorBox=$("#signupError");
+    errorBox.hidden=true;
+    try{
+      const {data,error}=await db.auth.signUp({
+        email:form.elements.email.value.trim(),
+        password:form.elements.password.value,
+        options:{data:{display_name:form.elements.name.value.trim()}}
+      });
+      if(error)throw error;
+      if(data.session)await go(data.user);
+      else{
+        $("#newCustomerDialog").close();
+        show("Account created. Check your email to confirm the account, then sign in.",true);
+      }
+    }catch(error){
+      console.error("Account creation failed.",error);
+      errorBox.textContent=error.message||"Could not create the account.";
+      errorBox.hidden=false;
+    }
   };
+
   const dialog=$("#newCustomerDialog");
-  $("#newCustomer").onclick=()=>{dialog.showModal();dialog.querySelector('[name="name"]').focus()};
+  $("#newCustomer").onclick=()=>dialog.showModal();
   $("#closeNewCustomer").onclick=()=>dialog.close();
-  const out=$("#out");
-  if(out)out.onclick=()=>{try{sessionStorage.removeItem(SESSION)}catch(e){}show()};
 }
+
 const backgroundVideo=$("#loginVideo"),audioToggle=$("#audioToggle"),app=$("#app");
 let revealTimer;
 function revealSignIn(){
@@ -95,12 +117,9 @@ function revealSignIn(){
   clearTimeout(revealTimer);
 }
 backgroundVideo.volume=.06;
-backgroundVideo.addEventListener("timeupdate",()=>{
-  if(backgroundVideo.currentTime>=4)revealSignIn();
-});
+backgroundVideo.addEventListener("timeupdate",()=>{if(backgroundVideo.currentTime>=4)revealSignIn()});
 revealTimer=setTimeout(revealSignIn,6000);
-const playback=backgroundVideo.play();
-if(playback)playback.catch(()=>{
+backgroundVideo.play().catch(()=>{
   backgroundVideo.muted=true;
   audioToggle.textContent="Enable soft audio";
   audioToggle.setAttribute("aria-pressed","false");
@@ -117,7 +136,15 @@ audioToggle.onclick=()=>{
     console.warn("Background audio could not start.",error);
   });
 };
+
 show();
+db.auth.getSession().then(({data,error})=>{
+  if(error)throw error;
+  if(data.session)go(data.session.user);
+}).catch(error=>{
+  console.error("Could not restore sign-in session.",error);
+  show("Could not verify your saved sign-in. Please refresh and try again.");
+});
 </script>
 </body>
 </html>

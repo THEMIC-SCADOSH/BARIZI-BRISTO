@@ -13,11 +13,12 @@ menu:[
 {id:8,n:"Kenyan tea flask",t:"ready",p:250,tags:"drink,warm",ok:1,range:"10 min"}],
 orders:[],ledger:[],queries:[],alerts:[],
 riders:[{id:"R1",n:"Brian Otieno",ph:"0701 111 222",on:0,done:0},{id:"R2",n:"Faith Achieng",ph:"0702 333 444",on:0,done:0}],
-users:[{n:"Chef Juma",role:"Chef",username:"chef",password:"chef123",perm:{menu:1,orders:1,cancel:1,ledger:0,users:0}},{n:"Mary (Accounts)",role:"Accountant",username:"accounts",password:"accounts123",perm:{menu:0,orders:0,cancel:0,ledger:1,users:0}},{n:"Gate Officer",role:"Gate",username:"gate",password:"gate123",perm:{menu:0,orders:1,cancel:0,ledger:0,users:0}},{n:"Brian Otieno",role:"Rider",username:"rider",password:"rider123",perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}},{n:"Barizi Admin",role:"Admin",username:"admin",password:"admin123",perm:{menu:1,orders:1,cancel:1,ledger:1,users:1}}],
+users:[],
 chat:WELCOME_CHAT.slice(),
 offers:["Sunset Buffet Night, Friday 7pm. Order 3+ wait-up dishes, get a free juice.","Pool-side Live Band, Saturday 4pm.","Weekday lunch offer: Samosa box + juice for KES 750."],
 services:["Rooms & suites","Conference hall","Spa & massage","Weddings & events","Boat rides"]};
 const PAGE=document.body.dataset.page||"customer";
+const DB=window.bariziSupabase;
 const PAGE_TABS={customer:"menu",chef:"orders",gate:"gate",rider:"rider",accountant:"ledger",admin:"over"};
 const ROLE_NAMES={customer:"Customer",chef:"Chef / Kitchen",gate:"Gate",rider:"Rider",accountant:"Accountant",admin:"Admin"};
 const OFFER_VISUALS=[
@@ -33,30 +34,88 @@ const SERVICE_VISUALS=[
 {image:"barizi%20pics/service-boat-rides.jpg",alt:"Guests enjoying a boat ride"}
 ];
 let requestedLedgerDay="";
+let AUTH_USER=null;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
-function sessionUser(){try{const u=JSON.parse(sessionStorage.getItem("barizi-session")||"null");return u&&u.role==PAGE?u:null}catch(error){console.error("Could not read sign-in session.",error);return null}}
+function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function loadState(){
-try{const saved=localStorage.getItem("barizi-system-state");if(saved)Object.assign(S,JSON.parse(saved))}
+try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;Object.assign(S,cached)}}
 catch(error){console.error("Could not load shared Barizi data.",error);toast("Saved system data could not be loaded.")}
 S.customerCarts=S.customerCarts||{};S.customerProfiles=S.customerProfiles||{};S.customerChats=S.customerChats||{};
 S.customerAdvisor=S.customerAdvisor||{};
 const refreshWelcome=chat=>{if(Array.isArray(chat)&&chat[0]&&chat[0].b&&/recommend the safest dishes/.test(chat[0].t))chat[0]=WELCOME_CHAT[0]};
 refreshWelcome(S.chat);Object.keys(S.customerChats).forEach(id=>refreshWelcome(S.customerChats[id]));
-const defaults=[["Chef Juma","Chef","chef","chef123"],["Mary (Accounts)","Accountant","accounts","accounts123"],["Gate Officer","Gate","gate","gate123"],["Brian Otieno","Rider","rider","rider123"],["Barizi Admin","Admin","admin","admin123"]];
-defaults.forEach(([n,role,username,password])=>{let u=S.users.find(x=>x.username==username||x.n==n);if(!u){u={n,role,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}};S.users.push(u)}u.username=u.username||username;u.password=u.password||password});
-S.ledger.forEach(l=>{if(!l.timestamp){const o=S.orders.find(x=>x.id==l.order);l.timestamp=o&&o.createdAt?new Date(o.createdAt).toISOString():"";l.day=o&&o.createdAt?localDay(o.createdAt):"unknown";l.customer=l.customer||o&&o.customerName||"Legacy record";l.phone=l.phone||o&&o.phone||"";l.items=l.items||o&&o.items.map(x=>x.n).join(", ")||""}});
-S.role=PAGE;S.tab=PAGE_TABS[PAGE]||"menu"}
+S.users=[];S.role=PAGE;S.tab=PAGE_TABS[PAGE]||"menu"}
 function saveState(){
-try{const u=sessionUser();if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}localStorage.setItem("barizi-system-state",JSON.stringify(S))}
+try{const u=AUTH_USER;if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}const cached={...S};delete cached.users;delete cached.orders;delete cached.menu;localStorage.setItem("barizi-system-state",JSON.stringify(cached))}
 catch(error){console.error("Could not save shared Barizi data.",error);toast("Could not save shared data. Enable browser storage to share updates between pages.")}
 }
 loadState();
+function mapMenuRow(row){return{id:Number(row.id),n:row.name,t:row.kind,p:Number(row.price),tags:row.tags||"",ok:row.available?1:0,range:row.time_range||""}}
+function mapOrderRow(row){
+return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_due_now)||0,due:Number(row.balance_due)||0,status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
+}
+async function loadRemoteState(){
+const results=await Promise.all([
+DB.from("menu_items").select("id,name,kind,price,tags,available,time_range").order("id"),
+DB.from("restaurant_settings").select("kitchen_closed").eq("id",true).single(),
+DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false})
+]);
+for(const result of results)if(result.error)throw result.error;
+S.menu=results[0].data.map(mapMenuRow);
+S.kitchenClosed=Boolean(results[1].data.kitchen_closed);
+S.orders=results[2].data.map(mapOrderRow);
+}
+async function createRemoteOrder(items,phone,loc,custom){
+const {data:orderId,error}=await DB.rpc("place_barizi_order",{
+p_items:items.map(item=>({item_id:item.id,quantity:1})),
+p_phone:phone,
+p_delivery_address:loc,
+p_special_request:custom
+});
+if(error)throw error;
+const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
+if(readError)throw readError;
+return mapOrderRow(data);
+}
+async function persistOrder(order){
+const {data,error}=await DB.from("orders").update({status:order.status,rider_name:order.rider||null,progress:order.prog||0}).eq("id",order.dbId).select("id").single();
+if(error)throw error;
+if(!data)throw new Error("Order update was not accepted.");
+}
+async function persistMenuItem(item){
+const {error}=await DB.from("menu_items").update({available:Boolean(item.ok),time_range:item.range}).eq("id",item.id);
+if(error)throw error;
+}
+async function persistKitchenSetting(){
+const {error}=await DB.from("restaurant_settings").update({kitchen_closed:S.kitchenClosed,updated_at:new Date().toISOString()}).eq("id",true);
+if(error)throw error;
+}
+async function initialize(){
+try{
+const {data:{user},error}=await DB.auth.getUser();
+if(error)throw error;
+if(!user){location.replace("login.html");return}
+const {data:profile,error:profileError}=await DB.from("profiles").select("display_name,username").eq("id",user.id).maybeSingle();
+if(profileError)throw profileError;
+if(!profile)throw new Error("Your account profile was not found. Please contact the system administrator.");
+const role=roleKey(user.app_metadata&&user.app_metadata.barizi_role||"customer");
+AUTH_USER={id:user.id,email:user.email,username:profile.username||user.email,name:profile.display_name||(user.user_metadata&&user.user_metadata.display_name)||user.email,role};
+if(role!==PAGE){location.replace(PAGE_TABS[role]?role+".html":"customer.html");return}
+S.role=role;
+await loadRemoteState();
+render();
+}catch(error){
+console.error("Could not initialize Barizi from Supabase.",error);
+$("#app").innerHTML=`<div class="card alert" role="alert">Could not load Barizi data from Supabase. ${esc(error.message||"Check your connection and account permissions.")} <button type="button" onclick="location.reload()">Try again</button></div>`;
+}
+}
 const P=s=>Math.round(s);
 function localDay(value){const d=new Date(value),pad=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
 function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function toast(m){const d=document.createElement("div");d.textContent=m;$("#toast").append(d);setTimeout(()=>d.remove(),4200)}
 function sms(o,m){toast("📱 SMS to "+o.phone+": "+m)}
-function nav(user){const n=$("#roles");n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span><button data-a="logout">Sign out</button>`:"";n.onclick=e=>{if(e.target.closest('[data-a="logout"]'))act("logout")}}
+function reportActionError(error){console.error("Barizi action failed.",error);toast(error&&error.message?error.message:"Could not save this change to Supabase.");loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Supabase data after an action failed.",loadError))}
+function nav(user){const n=$("#roles");n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span><button data-a="logout">Sign out</button>`:"";n.onclick=e=>{if(e.target.closest('[data-a="logout"]'))act("logout").catch(reportActionError)}}
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
 const O=id=>S.orders.find(o=>o.id==id),st={placed:"Sent to kitchen",preparing:"Being prepared",packed:"Packed & scanned, waiting at gate",enroute:"On the way",delivered:"Delivered, please confirm",done:"Completed",cancelled:"Cancelled by chef"};
 function addLedgerEntry(type,o,amt,status,relatedEntry){const now=Date.now(),entry={id:"LE"+now+"-"+S.ledger.length,order:o.id,type,amt:P(amt),status,timestamp:new Date(now).toISOString(),day:localDay(now),customerUsername:o.customerUsername||"",customer:o.customerName||"Customer",phone:o.phone||"",items:o.items.map(i=>i.n).join(", "),orderTotal:o.total};if(relatedEntry)entry.relatedEntry=relatedEntry;S.ledger.push(entry);return entry}
@@ -69,20 +128,20 @@ rv.forEach(l=>{const o=O(l.order);if(o&&Date.now()-o.paidAt>864e5)f.push(["High"
 S.ledger.filter(l=>l.type=="payment"&&l.amt<=0).forEach(l=>f.push(["High","Zero/negative payment on "+l.order]));
 if(f.length)S.alerts=f;return S.alerts}
 function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
-a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t)}};
-const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat")};const l=$(".chat");if(l)l.scrollTop=1e5}
+a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
+const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
 function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
-if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Pay 80% online now. Pay the remaining 20% when the food arrives. Once placed, only the chef can cancel.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
+if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">The database calculates the order total. M-Pesa payment is not connected yet, so the amount due will remain unverified.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
 if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
 return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${c.n} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":c.range}</span></span><span>${KES(c.p)} <button data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Total <b>${KES(tot)}</b><br>Pay now online <b>${KES(pay)}</b>${w?`<br>Pay on arrival (20% of wait-up items) <b>${KES(wt*.2)}</b>`:""}</p>
 <label>Phone for notifications<br><input id="ph" value="${esc(S.phone)}"></label>
 <p><label>Delivery location<br><input id="loc" value="${esc(S.loc)}" placeholder="Type your location or use GPS" size="30"></label> <button data-a="gps">Use my GPS</button></p>
 <label>Special request (custom meal goes to chef)<br><input id="cus" size="36" placeholder="e.g. no pepper, less salt"></label>
-<p class="mut">Payment goes only to the company's designated account. Card/M-Pesa details are handled by the payment provider, never stored here.</p>
-<button class="p" data-a="pay">Pay ${KES(pay)} &amp; place order</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
-if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().username);return T+`<section class="customer-tracking-background">`+(own.length?own.map(o=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · Paid ${KES(o.paid)}${o.due?" · Due on arrival "+KES(o.due):""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
-${o.status=="cancelled"?`<p>The chef cancelled this order. Your refund of ${KES(o.paid*.8)} (80% of amount paid) is awaiting accounts approval within 24 hours.</p>`:""}
+<p class="mut">Online payments are not connected. Placing an order records it in Supabase; it does not charge you or confirm payment.</p>
+<button class="p" data-a="pay">Place order · ${KES(pay)} due now</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
+if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+`<section class="customer-tracking-background">`+(own.length?own.map(o=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · Payment ${o.paymentStatus=="received"?"received":"not integrated"} · Due now ${KES(o.paid)}${o.due?" · Balance on arrival "+KES(o.due):""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
+${o.status=="cancelled"&&o.paymentStatus=="received"?`<p>A refund request is awaiting accounts review.</p>`:""}
 ${["enroute","delivered"].includes(o.status)?`<div class="route"><i></i><b style="left:4%">🏨</b><b style="left:96%">📍</b><b style="left:${4+o.prog*.92}%">🏍️</b></div><div class="mut">Rider: ${esc(o.rider)} · ${P((100-o.prog)/10)} min away</div>`:o.status=="packed"?`<p class="mut">Tracking starts once the gate officer clears your rider.</p>`:""}
 ${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${o.id}">I received my order${o.due?" &amp; paid the balance":""}</button>`:""}</div>`).join(""):`<p>No orders yet.</p>`)+`</section>`}
 if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
@@ -212,7 +271,7 @@ const available=S.menu.filter(m=>m.ok&&(m.t!="wait"||!S.kitchenClosed));
 return available.length?`Available now:<br>${available.map(m=>`<b>${esc(m.n)}</b> — ${KES(m.p)}; ${m.t=="ready"?"ready in about 10 minutes":esc(m.range)}.`).join("<br>")}<br><small>Menu labels do not verify ingredients or allergy cross-contact; ask the chef if you need that confirmed.</small>`:"There are no available menu items right now. Please ask the chef.";
 }
 if(/\b(where|track|status|update|progress)\b.*\b(order|delivery)\b|\b(order|delivery)\b.*\b(status|progress|update)\b/.test(q)){
-const own=S.orders.filter(o=>o.customerUsername==sessionUser().username).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+const own=S.orders.filter(o=>o.customerUsername==sessionUser().id).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 if(!own.length)return "There are no orders on your account yet. Once you place an order, I can check its status here.";
 return own.slice(0,3).map(o=>`<b>${esc(o.id)}</b> — ${esc(st[o.status]||o.status)}. ${o.status=="enroute"?`Rider ${esc(o.rider||"assigned")} is on the way (${Math.round(o.prog||0)}% route progress).`:o.status=="packed"?"Your order is waiting at the gate.":o.status=="delivered"?"Please confirm receipt in Orders & tracking.":""}<br><small>${o.items.map(item=>esc(item.n)).join(", ")}</small>`).join("<br><br>");
 }
@@ -306,20 +365,34 @@ let history="<p>No previous-day records have been archived yet.</p>";
 if(days.length){const options=days.map(d=>`<option value="${esc(d)}"${d==requestedLedgerDay?" selected":""}>${d=="unknown"?"Undated prior records":esc(d)}</option>`).join("");history=`<div class="row"><label for="ledgerDay">Choose a saved date</label><select id="ledgerDay">${options}</select><button class="p" data-a="ledgerHistory">Load history</button></div>`;if(requestedLedgerDay){const records=S.ledger.filter(l=>(l.day||"unknown")==requestedLedgerDay).slice().sort((a,b)=>String(b.timestamp).localeCompare(String(a.timestamp)));history+=`<h3>Read-only records - ${requestedLedgerDay=="unknown"?"Undated prior records":esc(requestedLedgerDay)}</h3>${ledgerTable(records)}`}else history+="<p class=\"mut\">Select a date and choose Load history to view archived entries.</p>"}
 return T+`<h2>Today's ledger - ${esc(today)}</h2><p class="mut">Today is shown automatically; previous dates are not opened until requested. Ledger rows are read-only. This browser-only system stores records on this device and does not provide tamper-proof or permanent storage.</p>${ledgerTable(todayRecords)}<hr><h3>Historical ledger</h3>${history}`
 }
-if(S.tab=="users"){const k=["menu","orders","cancel","ledger","users"];return T+`<div class="scroll"><table><tr><th>User</th><th>Username</th><th>Role</th>${k.map(x=>`<th>${x}</th>`).join("")}</tr>${S.users.map((u,i)=>`<tr><td>${esc(u.n)}</td><td>${esc(u.username||"")}</td><td>${esc(u.role)}</td>${k.map(x=>`<td><input type="checkbox" ${u.perm&&u.perm[x]?"checked":""} data-a="perm" data-i="${i}|${x}"></td>`).join("")}</tr>`).join("")}</table></div><div class="row" style="margin-top:8px"><input id="un" placeholder="New user name"><select id="ur"><option>Chef</option><option>Accountant</option><option>Gate</option><option>Admin</option></select><input id="uu" placeholder="Username"><input id="up" type="password" placeholder="Temporary password (6+ chars)"><button class="p" data-a="adduser">Add user</button></div>`}
-if(S.tab=="riders")return T+`<table><tr><th>ID</th><th>Name</th><th>Phone</th><th>Deliveries</th><th>Commission</th></tr>${S.riders.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.n)}</td><td>${esc(r.ph)}</td><td>${r.done}</td><td>${KES(r.done*COMM)}</td></tr>`).join("")}</table><div class="row" style="margin-top:8px"><input id="rn" placeholder="Rider name"><input id="rp" placeholder="Phone"><input id="ru" placeholder="Rider username"><input id="rpass" type="password" placeholder="Temporary password (6+ chars)"><button class="p" data-a="addrider">Register rider</button></div><p class="mut">Only registered riders can take jobs or be paid. Give new riders their temporary sign-in details securely.</p>`;
+if(S.tab=="users")return T+`<div class="card"><h2>Staff accounts</h2><p>Create staff accounts through Supabase Auth. Assign each staff role through trusted Supabase app metadata; this browser app does not create or store staff passwords.</p><p class="mut">Role claims supported: admin, chef, gate, rider, accountant. Self-registration always creates a customer account.</p></div>`;
+if(S.tab=="riders")return T+`<table><tr><th>ID</th><th>Name</th><th>Phone</th><th>Deliveries</th><th>Commission</th></tr>${S.riders.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.n)}</td><td>${esc(r.ph)}</td><td>${r.done}</td><td>${KES(r.done*COMM)}</td></tr>`).join("")}</table><p class="mut">Rider sign-in accounts are created through Supabase Auth and assigned the rider role by an administrator.</p>`;
 if(S.tab=="q")return T+(S.queries.length?S.queries.map(q=>`<div class="card" style="margin:6px 0">${esc(q.t)} ${q.custom?`<span class="tag fast">custom</span>`:""}</div>`).join(""):`<p>No customer queries yet.</p>`);
 const f=checkFraud();return T+`<div class="row"><div class="card">Orders <b>${S.orders.length}</b></div><div class="card">Active <b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="card">Cancelled <b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="card">Alerts <b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):"<p>All clear.</p>"}`}
 /* ACTIONS */
-function act(a,i,el){const user=sessionUser();if(!user)return;if(a=="logout"){if(user.role=="customer")saveState();sessionStorage.removeItem("barizi-session");render();return}if(user.role=="customer"&&i&&O(i)&&O(i).customerUsername!=user.username){toast("You can only view or update your own orders.");return}if(a=="ledgerHistory"){const select=$("#ledgerDay"),day=select&&select.value,valid=S.ledger.some(l=>(l.day||"unknown")==day&&day!=localDay(Date.now()));if(valid)requestedLedgerDay=day;render();return}const o=O(i);
+async function act(a,i,el){
+const user=sessionUser();if(!user)return;
+if(a=="logout"){
+saveState();const {error}=await DB.auth.signOut();if(error)throw error;
+AUTH_USER=null;location.replace("login.html");return
+}
+if(user.role=="customer"&&i&&O(i)&&O(i).customerUsername!=user.id){toast("You can only view or update your own orders.");return}
+if(a=="ledgerHistory"){const select=$("#ledgerDay"),day=select&&select.value,valid=S.ledger.some(l=>(l.day||"unknown")==day&&day!=localDay(Date.now()));if(valid)requestedLedgerDay=day;render();return}
+const o=O(i);
 if(a=="add"){S.cart.push({...S.menu.find(m=>m.id==i)});toast("Added to your order")}
 if(a=="rm")S.cart.splice(i,1);
 if(a=="gps"){S.loc=$("#loc").value;saveState();navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{S.loc=p.coords.latitude.toFixed(4)+", "+p.coords.longitude.toFixed(4);saveState();render()},()=>toast("GPS blocked. Please type your location.")):0;return}
-if(a=="pay"){S.phone=$("#ph").value;S.loc=$("#loc").value;if(!S.loc.trim()||S.phone.replace(/\D/g,"").length<9){toast("Add a valid phone number and your location first.");return}
-const total=S.cart.reduce((s,c)=>s+c.p,0),due=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p*.2,0),paid=total-due,id="BB"+S.nid++;
-const n={id,items:[...S.cart],total,paid:P(paid),due:P(due),status:"placed",phone:S.phone,loc:S.loc,custom:$("#cus").value,prog:0,paidAt:Date.now(),createdAt:Date.now(),customerUsername:user.username,customerName:user.name};S.orders.push(n);addLedgerEntry("payment",n,n.paid,"received");S.cart=[];S.tab="track";sms(n,"Order "+id+" accepted. Paid "+KES(n.paid)+".");if(n.custom){S.customPending=1;S.alerts.push(["Info","Custom note on "+id+": "+n.custom])}}
-if(a=="confirm"){o.status="done";const r=S.riders.find(r=>r.n==o.rider);if(r)r.done++;if(o.due)addLedgerEntry("balance payment",o,o.due,"received");sms(o,"Thank you! Order "+o.id+" completed.")}
-if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to payment.")}
+if(a=="pay"){
+S.phone=$("#ph").value;S.loc=$("#loc").value;
+if(!S.cart.length){toast("Add at least one menu item first.");return}
+if(!S.loc.trim()||S.phone.replace(/\D/g,"").length<9){toast("Add a valid phone number and your location first.");return}
+const order=await createRemoteOrder([...S.cart],S.phone,S.loc,$("#cus").value.trim());
+S.orders.unshift(order);S.cart=[];S.tab="track";
+toast("Order "+order.id+" saved to Supabase. Payment has not been processed.");
+if(order.custom){S.customPending=1;S.alerts.push(["Info","Custom note on "+order.id+": "+order.custom])}
+}
+if(a=="confirm"){o.status="done";const r=S.riders.find(r=>r.n==o.rider);if(r)r.done++;toast("Order "+o.id+" marked complete. Payment is not verified by this app.")}
+if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to order.")}
 if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v});S.chat.push({b:1,t:bot(v)})}
 if(a=="rec")toast("Reception will call you about “"+i+"”.");
 if(a=="kc")S.kitchenClosed=el.checked;
@@ -328,16 +401,22 @@ if(a=="av")S.menu.find(m=>m.id==i).ok=el.checked?1:0;
 if(a=="thumb"){S.customPending=0;toast("👍 Chef approved the custom meal. Quick delivery will follow.")}
 if(a=="prep"){o.status="preparing";sms(o,"Chef has started your meal.")}
 if(a=="pack"){o.status="packed";sms(o,"Your order was scanned out of the kitchen and is at the gate.")}
-if(a=="cancel"){o.status="cancelled";addLedgerEntry("reversal",o,P(o.paid*.8),"pending");sms(o,"Order "+o.id+" cancelled by chef. 80% refund pending.")}
+if(a=="cancel"){
+o.status="cancelled";
+if(o.paymentStatus=="received")addLedgerEntry("reversal",o,P(o.paid*.8),"pending");
+else toast("Order cancelled. No refund was recorded because no payment is connected.");
+}
 if(a=="fp"){$("#fp"+i).textContent="Fingerprint OK ✓";$("#fp"+i).className="tag ok";o.fp=1;saveState();return}
 if(a=="clear"){if(!o.fp){toast("Rider fingerprint sign-out required first.");return}o.rider=S.riders.find(r=>r.id==$("#rd"+i).value).n;o.status="enroute";o.prog=0;sms(o,"Gate cleared. Rider "+o.rider+" is on the way. Open Tracking.");startTrack(o)}
 if(a=="drop"){o.status="delivered";sms(o,"Your order has arrived. Please confirm in the app.")}
 if(a=="rvok"){const l=S.ledger[i],order=O(l.order);if(l&&order)addLedgerEntry("reversal decision",order,l.amt,Date.now()-order.paidAt>864e5?"rejected (over 24h)":"approved",l.id)}
 if(a=="rvno"){const l=S.ledger[i],order=O(l.order);if(l&&order)addLedgerEntry("reversal decision",order,0,"rejected",l.id)}
-if(a=="perm"){const[u,k]=i.split("|");S.users[u].perm[k]=el.checked?1:0}
-if(a=="adduser"){const n=$("#un").value.trim(),username=$("#uu").value.trim().toLowerCase(),password=$("#up").value,role=$("#ur").value;if(!n||!username||password.length<6){toast("Enter a name, username, and password of at least 6 characters.");return}if(S.users.some(u=>String(u.username||"").toLowerCase()==username)){toast("That username is already in use.");return}S.users.push({n,role,username,password,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}})}
-if(a=="addrider"){const n=$("#rn").value.trim(),ph=$("#rp").value,username=$("#ru").value.trim().toLowerCase(),password=$("#rpass").value;if(!n||!username||password.length<6){toast("Enter rider name, username, and password of at least 6 characters.");return}if(S.users.some(u=>String(u.username||"").toLowerCase()==username)){toast("That username is already in use.");return}const id="R"+(S.riders.length+1);S.riders.push({id,n,ph,on:0,done:0});S.users.push({n,role:"Rider",username,password,perm:{menu:0,orders:0,cancel:0,ledger:0,users:0}})}
-saveState();render()}
-document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.a&&(t.type=="checkbox"||t.tagName=="INPUT")&&["kc","rng","av","perm"].includes(t.dataset.a))act(t.dataset.a,t.dataset.i,t)});
-function startTrack(o){const iv=setInterval(()=>{if(o.status!="enroute"){clearInterval(iv);return}o.prog=Math.min(100,o.prog+10);saveState();if(S.role=="customer"&&S.tab=="track")render()},2000)}
-render();
+if(a=="perm"||a=="adduser"||a=="addrider"){toast("Manage staff accounts and roles through Supabase Auth, not browser-stored passwords.");return}
+if(["confirm","prep","pack","cancel","clear","drop"].includes(a)&&o)await persistOrder(o);
+if(a=="kc")await persistKitchenSetting();
+if(a=="rng"||a=="av")await persistMenuItem(S.menu.find(m=>m.id==i));
+saveState();render()
+}
+document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.a&&(t.type=="checkbox"||t.tagName=="INPUT")&&["kc","rng","av"].includes(t.dataset.a))act(t.dataset.a,t.dataset.i,t).catch(reportActionError)});
+function startTrack(o){const iv=setInterval(()=>{if(o.status!="enroute"){clearInterval(iv);return}o.prog=Math.min(100,o.prog+10);persistOrder(o).catch(reportActionError);saveState();if(S.role=="customer"&&S.tab=="track")render()},2000)}
+initialize();
