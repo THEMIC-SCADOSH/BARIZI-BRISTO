@@ -34,10 +34,24 @@ const SERVICE_VISUALS=[
 ];
 let AUTH_USER=null;
 let verifiedPhoneNumber="";
+let phoneTrustToken="";
 let remoteRefreshTimer=null;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
+function phoneTrustStorageKey(userId,phone){return `barizi-phone-trust:${userId}:${phone}`}
+function getPhoneTrustToken(userId,phone){
+try{const token=localStorage.getItem(phoneTrustStorageKey(userId,phone));return /^[a-f0-9]{64}$/.test(token||"")?token:""}
+catch(error){console.error("Could not read this browser's saved phone verification.",error);return ""}
+}
+function savePhoneTrustToken(userId,phone,token){
+try{localStorage.setItem(phoneTrustStorageKey(userId,phone),token);return true}
+catch(error){console.error("Could not save this browser's phone verification.",error);return false}
+}
+function clearPhoneTrustToken(userId,phone){
+try{localStorage.removeItem(phoneTrustStorageKey(userId,phone))}
+catch(error){console.error("Could not clear this browser's saved phone verification.",error)}
+}
 function loadState(){
 try{localStorage.removeItem("barizi-system-state")}
 catch(error){console.error("Could not clear obsolete shared Barizi browser data.",error);toast("Old shared browser data could not be cleared.")}
@@ -53,6 +67,9 @@ S.loc=typeof saved.loc==="string"?saved.loc:"";
 if(Array.isArray(saved.chat))S.chat=saved.chat.filter(message=>message&&typeof message.t==="string").slice(-50).map(message=>({b:message.b===1?1:0,t:message.t}));
 if(saved.advisorProfile&&typeof saved.advisorProfile==="object"&&!Array.isArray(saved.advisorProfile))S.advisorProfile=saved.advisorProfile;
 }catch(error){console.error("Could not load this customer's saved browser data.",error);toast("Saved customer preferences could not be loaded.")}
+const phone=normalizePhone(S.phone);
+phoneTrustToken=phone?getPhoneTrustToken(userId,phone):"";
+verifiedPhoneNumber=phoneTrustToken?phone:"";
 }
 function saveState(){
 try{if(!AUTH_USER||AUTH_USER.role!=="customer")return;const cached={cart:S.cart,phone:S.phone,loc:S.loc,chat:S.chat,advisorProfile:S.advisorProfile||null};localStorage.setItem("barizi-customer-state:"+AUTH_USER.id,JSON.stringify(cached))}
@@ -81,13 +98,14 @@ if(error)throw error;
 S.payments=payments;
 }else S.payments=[];
 }
-async function createRemoteOrder(items,phone,loc,custom,notificationsEnabled){
+async function createRemoteOrder(items,phone,loc,custom,notificationsEnabled,trustedDeviceToken){
 const {data:orderId,error}=await DB.rpc("place_barizi_order_with_notifications",{
 p_items:items.map(item=>({item_id:item.id,quantity:1})),
 p_phone:normalizePhone(phone),
 p_delivery_address:loc,
 p_special_request:custom,
-p_in_app_notifications_enabled:notificationsEnabled
+p_in_app_notifications_enabled:notificationsEnabled,
+p_trusted_device_token:trustedDeviceToken
 });
 if(error)throw error;
 const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,in_app_notifications_enabled,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
@@ -172,17 +190,23 @@ function checkFraud(){const f=[];const by={};
 S.orders.filter(o=>o.paymentStatus=="partial"||o.paymentStatus=="received").forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["Review","Large paid order "+o.id+" ("+KES(o.total)+") needs staff review"])});
 Object.entries(by).forEach(([phone,count])=>{if(phone&&count>=4)f.push(["Review","Phone "+phone+" has "+count+" paid orders; verify the activity with the customer"])});
 return f}
+function syncPhoneVerificationUI(){
+const phoneInput=$("#ph");if(!phoneInput)return;
+const phone=normalizePhone(phoneInput.value);
+if(phone!==verifiedPhoneNumber){
+phoneTrustToken=phone&&AUTH_USER?getPhoneTrustToken(AUTH_USER.id,phone):"";
+verifiedPhoneNumber=phoneTrustToken?phone:"";
+}
+const trusted=Boolean(phone&&phone===verifiedPhoneNumber&&phoneTrustToken);
+const controls=$("#phoneVerificationControls");if(controls)controls.hidden=trusted;
+const message=$("#phoneVerificationMessage");
+if(message)message.textContent=trusted?"This browser is verified for this account and phone.":"Verify this phone number before placing the order.";
+const placeOrder=$('[data-a="pay"]');if(placeOrder)placeOrder.disabled=!trusted;
+}
 function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
 const phoneInput=$("#ph");
-if(phoneInput)phoneInput.oninput=()=>{
-S.phone=phoneInput.value;
-if(verifiedPhoneNumber&&normalizePhone(phoneInput.value)!==verifiedPhoneNumber)verifiedPhoneNumber="";
-const message=$("#phoneVerificationMessage");
-if(message)message.textContent=verifiedPhoneNumber?"Phone verified.":"Verify this phone number before placing the order.";
-const placeOrder=$('[data-a="pay"]');
-if(placeOrder)placeOrder.disabled=verifiedPhoneNumber!==normalizePhone(phoneInput.value);
-};
+if(phoneInput){phoneInput.oninput=()=>{S.phone=phoneInput.value;syncPhoneVerificationUI()};syncPhoneVerificationUI()}
 const locationInput=$("#loc");
 if(locationInput)locationInput.oninput=()=>{S.loc=locationInput.value};
 const inviteForm=$("#staffInviteForm");
@@ -231,20 +255,22 @@ message.textContent=error.message||"Could not reset Auth accounts.";
 };
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
-function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
+function vCust(){const phoneVerified=Boolean(phoneTrustToken&&verifiedPhoneNumber===normalizePhone(S.phone));const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
 if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Orders are sent to the kitchen only after Safaricom confirms the STK payment. Wait-up dishes require 80% upfront and the remaining 20% by STK at delivery.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
 if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
 return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${esc(c.n)} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":esc(c.range)}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
 <label>Verified Kenyan mobile number for M-Pesa STK and phone verification<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
+<div id="phoneVerificationControls" ${phoneVerified?"hidden":""}>
 <p><button type="button" data-a="sendPhoneCode">Send phone verification code by SMS</button></p>
 <label>6-digit phone verification code<br><input id="phoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
 <p><button type="button" data-a="verifyPhoneCode">Verify phone</button></p>
-<p id="phoneVerificationMessage" role="status" aria-live="polite">${verifiedPhoneNumber===normalizePhone(S.phone)?"Phone verified.":"Verify your phone before placing the order."}</p>
+</div>
+<p id="phoneVerificationMessage" role="status" aria-live="polite">${phoneVerified?"This browser is verified for this account and phone.":"Verify your phone before placing the order."}</p>
 <p><label>Delivery location<br><input id="loc" value="${esc(S.loc)}" placeholder="Type your location or use GPS" size="30"></label> <button data-a="gps">Use my GPS</button></p>
 <label>Special request (custom meal goes to chef)<br><input id="cus" size="36" placeholder="e.g. no pepper, less salt"></label>
 <p><label><input id="inAppNotifications" type="checkbox"> Send me in-app notifications about this order’s payment and status changes.</label></p>
 <p class="mut">Notifications appear in Barizi while you are signed in. Phone verification is the only Barizi SMS; Safaricom may send its own STK payment confirmation SMS. The kitchen receives an order only after Safaricom confirms payment. No cash or card payments are accepted.</p>
-<button class="p" data-a="pay" ${verifiedPhoneNumber===normalizePhone(S.phone)?"":"disabled"}>Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
+<button class="p" data-a="pay" ${phoneVerified?"":"disabled"}>Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
 if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+notificationPanel(S.notifications,"No in-app updates yet.")+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
 ${o.status=="awaiting_payment"?`<p>Approve the M-Pesa STK prompt on ${esc(o.phone)}. The kitchen will receive the order after Safaricom confirms payment.</p><button class="p" data-a="initialStk" data-i="${esc(o.id)}">Request STK deposit again</button>`:""}
 ${o.status=="arrived"&&o.due?`<p>Your rider has arrived. Pay the remaining balance using the STK prompt sent by the rider.</p>`:""}
@@ -523,17 +549,30 @@ if(a=="verifyPhoneCode"){
 const phone=$("#ph").value,code=$("#phoneCode").value.trim();
 if(!normalizePhone(phone)){toast("Enter a valid Kenyan mobile number.");return}
 const result=await apiPost("/api/phone-verification",{action:"verify-code",phone,code});
+if(!/^[a-f0-9]{64}$/.test(result.trustedDeviceToken||""))throw new Error("Phone verification succeeded, but this browser could not be trusted. Please try again.");
+phoneTrustToken=result.trustedDeviceToken;
 verifiedPhoneNumber=result.phone;
+const saved=savePhoneTrustToken(user.id,result.phone,phoneTrustToken);
 $("#phoneVerificationMessage").textContent=result.message;
-const placeOrder=$('[data-a="pay"]');if(placeOrder)placeOrder.disabled=false;
-toast(result.message);return
+syncPhoneVerificationUI();
+toast(saved?result.message:"Phone verified for this session. Browser storage is unavailable, so you may need another SMS code next time.");return
 }
 if(a=="pay"){
 S.phone=$("#ph").value;S.loc=$("#loc").value;
 if(!S.cart.length){toast("Add at least one menu item first.");return}
-if(verifiedPhoneNumber!==normalizePhone(S.phone)){toast("Verify the phone number by SMS before placing the order.");return}
+if(verifiedPhoneNumber!==normalizePhone(S.phone)||!phoneTrustToken){toast("Verify the phone number by SMS before placing the order.");return}
 if(!S.loc.trim()){toast("Add your delivery location first.");return}
-const order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked);
+let order;
+try{
+order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked,phoneTrustToken);
+}catch(error){
+if(/Verify this phone number by SMS/.test(error.message||"")){
+clearPhoneTrustToken(user.id,verifiedPhoneNumber);
+phoneTrustToken="";verifiedPhoneNumber="";
+render();toast("This browser's saved phone verification is no longer valid. Verify again by SMS.");return
+}
+throw error
+}
 S.cart=[];S.tab="track";saveState();
 try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId:order.dbId,stage:"initial"});

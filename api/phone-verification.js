@@ -167,15 +167,24 @@ module.exports = async function handler(request, response) {
     const codeHash = crypto.createHmac("sha256", hmacSecret)
       .update(`${user.id}:${phone}:${body.code}`)
       .digest("hex");
-    const verified = await rpc("barizi_verify_phone_otp", {
+    const trustedDeviceToken = crypto.randomBytes(32).toString("hex");
+    const trustedDeviceTokenHash = crypto.createHash("sha256")
+      .update(trustedDeviceToken)
+      .digest("hex");
+    const verified = await rpc("barizi_verify_phone_otp_and_trust_device", {
       p_user_id: user.id,
       p_phone: phone,
-      p_code_hash: codeHash
+      p_code_hash: codeHash,
+      p_device_token_hash: trustedDeviceTokenHash
     });
     if (verified !== true) {
       return respond(response, 400, { error: "The code is incorrect, expired, or already used. Request a new code." });
     }
-    return respond(response, 200, { message: "Phone number verified.", phone });
+    return respond(response, 200, {
+      message: "Phone number verified on this browser.",
+      phone,
+      trustedDeviceToken
+    });
   } catch (error) {
     console.error("Barizi phone verification failed.", error);
     const status = error.status >= 400 && error.status < 500 ? error.status : 500;

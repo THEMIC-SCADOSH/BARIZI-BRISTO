@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const test = require("node:test");
 const verifyPhone = require("../api/phone-verification");
 const startMpesa = require("../api/mpesa");
@@ -51,17 +52,19 @@ async function withEnvironment(values, fetchMock, callback) {
 
 test("phone verification returns the normalized verified phone", async () => {
   const phone = "254712345678";
+  let storedTokenHash = "";
   await withEnvironment({
     SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
     BARIZI_OTP_HMAC_SECRET: "test-hmac-secret"
-  }, async url => {
+  }, async (url, options = {}) => {
     if (url.endsWith("/auth/v1/user")) {
       return jsonResponse(200, {
         id: "00000000-0000-4000-8000-000000000001",
         app_metadata: { barizi_role: "customer" }
       });
     }
-    if (url.endsWith("/rpc/barizi_verify_phone_otp")) {
+    if (url.endsWith("/rpc/barizi_verify_phone_otp_and_trust_device")) {
+      storedTokenHash = JSON.parse(options.body).p_device_token_hash;
       return jsonResponse(200, true);
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -74,6 +77,38 @@ test("phone verification returns the normalized verified phone", async () => {
 
     assert.equal(response.statusCode, 200);
     assert.equal(response.payload.phone, phone);
+    assert.match(response.payload.trustedDeviceToken, /^[a-f0-9]{64}$/);
+    assert.equal(
+      storedTokenHash,
+      crypto.createHash("sha256").update(response.payload.trustedDeviceToken).digest("hex")
+    );
+  });
+});
+
+test("an invalid phone code does not issue browser trust", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    BARIZI_OTP_HMAC_SECRET: "test-hmac-secret"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        app_metadata: { barizi_role: "customer" }
+      });
+    }
+    if (url.endsWith("/rpc/barizi_verify_phone_otp_and_trust_device")) {
+      return jsonResponse(200, false);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(verifyPhone, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: { action: "verify-code", phone: "0712 345 678", code: "123456" }
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.payload.trustedDeviceToken, undefined);
   });
 });
 
