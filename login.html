@@ -27,6 +27,15 @@ const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const roleFor=user=>{const role=String(user.app_metadata&&user.app_metadata.barizi_role||"customer").toLowerCase();return PAGES[role]?role:"customer"};
 let signInCaptcha,signUpCaptcha;
 const isCaptchaError=error=>/captcha|turnstile|challenge/i.test(String(error&&error.code||"")+" "+String(error&&error.message||""));
+const signUpErrorMessage=error=>{
+  const detail=String(error&&error.message||"");
+  if(/already registered|user already exists|already been registered/i.test(detail))return"An account may already exist for this email. Try signing in or resetting your password.";
+  if(/invalid email/i.test(detail))return"Check the email address and try again.";
+  if(/password.*(weak|short|at least)|weak password/i.test(detail))return"Choose a stronger password with at least 8 characters.";
+  if(/rate limit|too many requests/i.test(detail))return"Too many attempts right now. Wait a few minutes, then try again.";
+  if(/network|fetch|timeout/i.test(detail))return"We couldn't reach the service. Check your internet connection and try again.";
+  return"We couldn't create your account. Check your details and connection, then try again. If the problem continues, contact the restaurant administrator.";
+};
 try{
   sessionStorage.removeItem("barizi-session");
   const cached=JSON.parse(localStorage.getItem("barizi-system-state")||"null");
@@ -139,7 +148,7 @@ function show(message="",success=false){
     }catch(error){
       console.error("Account creation failed.",error);
       if(isCaptchaError(error)&&challenge)challenge.setError("CAPTCHA verification failed or expired. Complete a new challenge and try again.");
-      errorBox.textContent=isCaptchaError(error)?"CAPTCHA verification failed. Please complete a new security check.":error.message||"Could not create the account.";
+      errorBox.textContent=isCaptchaError(error)?"CAPTCHA verification failed. Please complete a new security check.":signUpErrorMessage(error);
       errorBox.hidden=false;
     }finally{
       if(challenge)challenge.reset();
@@ -195,7 +204,7 @@ db.auth.getSession().then(({data,error})=>{
   if(data.session)go(data.session.user);
 }).catch(error=>{
   console.error("Could not restore sign-in session.",error);
-  show("Could not verify your saved sign-in. Please refresh and try again.");
+  show("We couldn't verify your saved sign-in. Check your internet connection, then sign in again below.");
 });
 </script>
 </body>

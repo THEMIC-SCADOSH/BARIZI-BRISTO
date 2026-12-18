@@ -36,6 +36,7 @@ let AUTH_USER=null;
 let verifiedPhoneNumber="";
 let phoneTrustToken="";
 let remoteRefreshTimer=null;
+let remoteRefreshErrorShown=false;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
@@ -171,17 +172,55 @@ if(document.visibilityState==="hidden"||
    (activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(activeElement.tagName)))return;
 loadRemoteState().then(()=>{
 if(PAGE==="gate"||PAGE==="admin")return loadStaffRiders();
-}).then(render).catch(error=>console.error("Could not refresh Barizi order status.",error));
+}).then(()=>{
+remoteRefreshErrorShown=false;
+render();
+}).catch(error=>{
+console.error("Could not refresh Barizi data.",error);
+if(!remoteRefreshErrorShown)toast("We couldn't refresh your data. Check your connection and try again. If it continues, refresh the page and sign in again if asked.");
+remoteRefreshErrorShown=true;
+});
 },15000);
 }catch(error){
 console.error("Could not initialize Barizi from Supabase.",error);
-$("#app").innerHTML=`<div class="card alert" role="alert">Could not load Barizi data from Supabase. ${esc(error.message||"Check your connection and account permissions.")} <button type="button" onclick="location.reload()">Try again</button></div>`;
+showDataLoadError();
 }
 }
 const P=s=>Math.round(s);
 function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function toast(m){const d=document.createElement("div");d.textContent=m;$("#toast").append(d);setTimeout(()=>d.remove(),4200)}
-function reportActionError(error){console.error("Barizi action failed.",error);toast(error&&error.message?error.message:"Could not save this change to Supabase.");loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Supabase data after an action failed.",loadError))}
+function showDataLoadError(){
+const app=$("#app");if(!app)return;
+app.innerHTML=`<section class="card alert" role="alert" aria-labelledby="dataLoadErrorTitle">
+<h2 id="dataLoadErrorTitle">We couldn't load your data</h2>
+<p>Your account or order information is temporarily unavailable. This message does not mean your account or orders were deleted.</p>
+<p>Try these steps:</p>
+<ol><li>Check your internet connection, then choose <b>Try again</b>.</li><li>If the problem continues, choose <b>Sign in again</b> and use your Barizi account.</li><li>If you still cannot access the system, contact the restaurant administrator and share when it happened. Do not send your password or SMS code.</li></ol>
+<div class="row"><button id="retryDataLoad" type="button">Try again</button><button id="signInAgain" type="button">Sign in again</button></div>
+<p id="dataLoadHelp" role="status" aria-live="polite"></p>
+</section>`;
+$("#retryDataLoad").onclick=()=>window.location.reload();
+$("#signInAgain").onclick=async()=>{
+const button=$("#signInAgain"),message=$("#dataLoadHelp");
+button.disabled=true;
+try{
+const {error}=await DB.auth.signOut({scope:"local"});
+if(error)throw error;
+window.bariziNavigateWithinSystem("login.html",true);
+}catch(error){
+console.error("Could not clear the saved sign-in from the data-load error screen.",error);
+message.textContent="We couldn't clear the saved sign-in. Close this tab and reopen Barizi. If the problem continues, clear this site's saved browser data and sign in again.";
+button.disabled=false;
+}
+};
+}
+function reportActionError(error){
+console.error("Barizi action failed.",error);
+const message=String(error&&error.message||"");
+const safeBusinessMessage=/^(A payment request is already|Choose |Enter |Only |Sign in is required|The code |The kitchen|The phone|This order|Unsupported |The selected account|Verify this phone|Wait one minute|One or more )/i.test(message);
+toast(safeBusinessMessage?message:"We couldn't complete that request. Check your connection and try again. If prompted, sign in again. For an order or payment, check Orders & tracking before retrying.");
+loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Barizi data after an action failed.",loadError));
+}
 function nav(user){const n=$("#roles"),canOpenNotifications=user&&["customer","accountant","admin"].includes(user.role),unread=S.notifications.filter(notification=>!notification.read_at).length;n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span>${canOpenNotifications?`<button data-a="openNotifications">Notifications${unread?` (${unread})`:""}</button>`:""}<button data-a="logout">Sign out</button>`:"";n.onclick=e=>{const action=e.target.closest("[data-a]");if(!action)return;if(action.dataset.a=="logout"){act("logout").catch(reportActionError);return}if(action.dataset.a=="openNotifications"){S.tab=user.role=="customer"?"track":"notifications";render()}}}
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
 const O=id=>S.orders.find(o=>o.id==id),st={awaiting_payment:"Waiting for STK payment",placed:"Paid; sent to kitchen",preparing:"Being prepared",packed:"Packed; waiting at gate",enroute:"On the way",arrived:"Rider arrived",delivered:"Delivered; confirm receipt",done:"Completed",cancelled:"Cancelled by kitchen"};
@@ -579,7 +618,7 @@ const result=await apiPost("/api/mpesa",{action:"start",orderId:order.dbId,stage
 toast(result.message||"Approve the STK prompt on your phone.");
 }catch(error){
 console.error("The order was saved but the STK prompt could not be started.",error);
-toast("Order "+order.id+" was saved but payment did not start: "+(error.message||"Try STK again from Orders & tracking."));
+toast("Order "+order.id+" was saved, but we couldn't start the M-Pesa payment. Check your connection, then try STK again from Orders & tracking. If a prompt arrives later, don't start another request.");
 }
 await loadRemoteState();render();return
 }
