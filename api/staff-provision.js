@@ -1,0 +1,150 @@
+const STAFF_ROLES = new Set(["admin", "chef", "gate", "rider", "accountant"]);
+const DEFAULT_SUPABASE_URL = "https://epomafzfxamjklingsjp.supabase.co";
+
+function sendError(response, status, message) {
+  return response.status(status).json({ error: message });
+}
+
+async function supabaseRequest(path, options, serviceRoleKey, supabaseUrl) {
+  const result = await fetch(`${supabaseUrl}/auth/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: serviceRoleKey,
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const text = await result.text();
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { message: text };
+    }
+  }
+  if (!result.ok) {
+    const error = new Error(data.msg || data.message || data.error_description || "Supabase rejected the request.");
+    error.status = result.status;
+    throw error;
+  }
+  return data;
+}
+
+function requestBody(request) {
+  if (request.body && typeof request.body === "object") return request.body;
+  if (typeof request.body === "string") {
+    try {
+      return JSON.parse(request.body);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+module.exports = async function handler(request, response) {
+  response.setHeader("Cache-Control", "no-store");
+  if (request.method !== "POST") {
+    response.setHeader("Allow", "POST");
+    return sendError(response, 405, "Method not allowed.");
+  }
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabaseUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+  if (!serviceRoleKey) {
+    return sendError(response, 503, "Staff provisioning is not configured on this deployment.");
+  }
+
+  const authorization = request.headers && request.headers.authorization;
+  const accessToken = authorization && authorization.match(/^Bearer\s+(.+)$/i);
+  if (!accessToken) return sendError(response, 401, "Sign in before managing staff accounts.");
+
+  const body = requestBody(request);
+  if (!body || typeof body.action !== "string") {
+    return sendError(response, 400, "A valid provisioning action is required.");
+  }
+
+  try {
+    const user = await supabaseRequest("user", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken[1]}` }
+    }, serviceRoleKey, supabaseUrl);
+
+    if (body.action === "bootstrap") {
+      const allowedEmail = (process.env.BARIZI_INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
+      if (!allowedEmail) {
+        return sendError(response, 503, "Initial administrator setup is not configured.");
+      }
+      if (!user.email || user.email.toLowerCase() !== allowedEmail ||
+          !(user.email_confirmed_at || user.confirmed_at)) {
+        return sendError(response, 403, "Use the verified account configured for initial administrator setup.");
+      }
+
+      for (let page = 1; ; page++) {
+        const users = await supabaseRequest(`admin/users?page=${page}&per_page=1000`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${serviceRoleKey}` }
+        }, serviceRoleKey, supabaseUrl);
+        if (!Array.isArray(users.users)) {
+          throw new Error("Supabase returned an unexpected user list.");
+        }
+        if (users.users.some(account => account.app_metadata && account.app_metadata.barizi_role === "admin")) {
+          return sendError(response, 409, "An administrator already exists. Initial setup is closed.");
+        }
+        if (users.users.length < 1000) break;
+      }
+
+      const appMetadata = { ...(user.app_metadata || {}), barizi_role: "admin" };
+      await supabaseRequest(`admin/users/${encodeURIComponent(user.id)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({ app_metadata: appMetadata })
+      }, serviceRoleKey, supabaseUrl);
+      return response.status(200).json({ message: "Initial administrator role assigned." });
+    }
+
+    if (body.action !== "invite") {
+      return sendError(response, 400, "Unsupported provisioning action.");
+    }
+    if (!STAFF_ROLES.has(body.role)) {
+      return sendError(response, 400, "Choose a supported staff role.");
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendError(response, 400, "Enter a valid staff email address.");
+    }
+    if (!user.app_metadata || user.app_metadata.barizi_role !== "admin") {
+      return sendError(response, 403, "Only an administrator can invite staff.");
+    }
+
+    const invitation = await supabaseRequest("invite", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${serviceRoleKey}` },
+      body: JSON.stringify({ email })
+    }, serviceRoleKey, supabaseUrl);
+    const invitedUser = invitation.user || invitation;
+    if (!invitedUser.id) throw new Error("Supabase did not return the invited user's ID.");
+
+    try {
+      await supabaseRequest(`admin/users/${encodeURIComponent(invitedUser.id)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({
+          app_metadata: { ...(invitedUser.app_metadata || {}), barizi_role: body.role }
+        })
+      }, serviceRoleKey, supabaseUrl);
+    } catch (error) {
+      console.error("The staff invitation was sent, but its role could not be assigned.", error);
+      return sendError(response, 502, "The invitation was sent, but the staff role could not be assigned. Keep this account on customer access until an administrator assigns its role in Supabase.");
+    }
+
+    return response.status(200).json({ message: `Invitation sent to ${email} as ${body.role}.` });
+  } catch (error) {
+    console.error("Barizi staff provisioning failed.", error);
+    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+    return sendError(response, status, status === 500
+      ? "Staff provisioning failed. Check the server logs and Supabase configuration."
+      : error.message);
+  }
+};

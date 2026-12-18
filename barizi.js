@@ -129,6 +129,28 @@ S.ledger.filter(l=>l.type=="payment"&&l.amt<=0).forEach(l=>f.push(["High","Zero/
 if(f.length)S.alerts=f;return S.alerts}
 function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
+const inviteForm=$("#staffInviteForm");
+if(inviteForm)inviteForm.onsubmit=async ev=>{
+ev.preventDefault();
+const button=inviteForm.querySelector('button[type="submit"]'),message=$("#staffInviteMessage");
+button.disabled=true;message.textContent="Sending invitation...";
+try{
+const {data,error}=await DB.auth.getSession();
+if(error)throw error;
+if(!data.session)throw new Error("Your session expired. Sign in again.");
+const response=await fetch("/api/staff-provision",{
+method:"POST",
+headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+body:JSON.stringify({action:"invite",email:$("#staffEmail").value,role:$("#staffRole").value})
+});
+const result=await response.json();
+if(!response.ok)throw new Error(result.error||"Could not send the staff invitation.");
+message.textContent=result.message;inviteForm.reset();
+}catch(error){
+console.error("Could not invite Barizi staff member.",error);
+message.textContent=error.message||"Could not send the staff invitation.";
+}finally{button.disabled=false}
+};
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
 function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
@@ -365,7 +387,17 @@ let history="<p>No previous-day records have been archived yet.</p>";
 if(days.length){const options=days.map(d=>`<option value="${esc(d)}"${d==requestedLedgerDay?" selected":""}>${d=="unknown"?"Undated prior records":esc(d)}</option>`).join("");history=`<div class="row"><label for="ledgerDay">Choose a saved date</label><select id="ledgerDay">${options}</select><button class="p" data-a="ledgerHistory">Load history</button></div>`;if(requestedLedgerDay){const records=S.ledger.filter(l=>(l.day||"unknown")==requestedLedgerDay).slice().sort((a,b)=>String(b.timestamp).localeCompare(String(a.timestamp)));history+=`<h3>Read-only records - ${requestedLedgerDay=="unknown"?"Undated prior records":esc(requestedLedgerDay)}</h3>${ledgerTable(records)}`}else history+="<p class=\"mut\">Select a date and choose Load history to view archived entries.</p>"}
 return T+`<h2>Today's ledger - ${esc(today)}</h2><p class="mut">Today is shown automatically; previous dates are not opened until requested. Ledger rows are read-only. This browser-only system stores records on this device and does not provide tamper-proof or permanent storage.</p>${ledgerTable(todayRecords)}<hr><h3>Historical ledger</h3>${history}`
 }
-if(S.tab=="users")return T+`<div class="card"><h2>Staff accounts</h2><p>Create staff accounts through Supabase Auth. Assign each staff role through trusted Supabase app metadata; this browser app does not create or store staff passwords.</p><p class="mut">Role claims supported: admin, chef, gate, rider, accountant. Self-registration always creates a customer account.</p></div>`;
+if(S.tab=="users")return T+`<div class="card">
+<h2>Staff accounts</h2>
+<p>Invite staff through Supabase Auth. They set their own passwords; roles are assigned securely by the server.</p>
+<form id="staffInviteForm">
+<label>Staff email<br><input id="staffEmail" type="email" autocomplete="email" maxlength="254" required></label>
+<p><label>Role<br><select id="staffRole" required><option value="chef">Chef / Kitchen</option><option value="gate">Gate</option><option value="rider">Rider</option><option value="accountant">Accountant</option><option value="admin">Admin</option></select></label></p>
+<button class="p" type="submit">Send invitation</button>
+</form>
+<p id="staffInviteMessage" role="status" aria-live="polite"></p>
+<p class="mut">Supported roles: admin, chef, gate, rider, accountant. Self-registration always creates a customer account.</p>
+</div>`;
 if(S.tab=="riders")return T+`<table><tr><th>ID</th><th>Name</th><th>Phone</th><th>Deliveries</th><th>Commission</th></tr>${S.riders.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.n)}</td><td>${esc(r.ph)}</td><td>${r.done}</td><td>${KES(r.done*COMM)}</td></tr>`).join("")}</table><p class="mut">Rider sign-in accounts are created through Supabase Auth and assigned the rider role by an administrator.</p>`;
 if(S.tab=="q")return T+(S.queries.length?S.queries.map(q=>`<div class="card" style="margin:6px 0">${esc(q.t)} ${q.custom?`<span class="tag fast">custom</span>`:""}</div>`).join(""):`<p>No customer queries yet.</p>`);
 const f=checkFraud();return T+`<div class="row"><div class="card">Orders <b>${S.orders.length}</b></div><div class="card">Active <b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="card">Cancelled <b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="card">Alerts <b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):"<p>All clear.</p>"}`}
