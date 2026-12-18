@@ -98,7 +98,7 @@ if(!user){location.replace("login.html");return}
 const {data:profile,error:profileError}=await DB.from("profiles").select("display_name,username").eq("id",user.id).maybeSingle();
 if(profileError)throw profileError;
 if(!profile)throw new Error("Your account profile was not found. Please contact the system administrator.");
-const role=roleKey(user.app_metadata&&user.app_metadata.barizi_role||"customer");
+const role=roleKey(user.app_metadata&&user.app_metadata.barizi_role||"customer")||"customer";
 AUTH_USER={id:user.id,email:user.email,username:profile.username||user.email,name:profile.display_name||(user.user_metadata&&user.user_metadata.display_name)||user.email,role};
 if(role!==PAGE){location.replace(PAGE_TABS[role]?role+".html":"customer.html");return}
 S.role=role;

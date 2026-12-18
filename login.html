@@ -38,8 +38,15 @@ try{
 
 async function go(user){
   const {data:profile,error}=await db.from("profiles").select("display_name").eq("id",user.id).maybeSingle();
-  if(error)throw error;
-  if(!profile)throw new Error("Your account profile is not ready. Confirm your email, then sign in again.");
+  if(error){
+    console.error("Could not load the authenticated account profile.",error);
+    show("Sign-in succeeded, but your profile could not be loaded. Refresh and try again; contact the system administrator if this continues.");
+    return;
+  }
+  if(!profile){
+    show("Your Barizi profile is not ready. Confirm your email if requested, then retry. Contact the system administrator if this continues.");
+    return;
+  }
   location.replace(PAGES[roleFor(user)]);
 }
 
