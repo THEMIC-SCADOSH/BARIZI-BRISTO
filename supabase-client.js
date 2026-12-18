@@ -48,7 +48,16 @@
   window.bariziSupabase = client;
 
   let sameOriginNavigationPending = false;
+  let internalNavigationTimer = null;
   let exitStarted = false;
+
+  function clearInternalNavigationPending() {
+    sameOriginNavigationPending = false;
+    if (internalNavigationTimer !== null) {
+      window.clearTimeout(internalNavigationTimer);
+      internalNavigationTimer = null;
+    }
+  }
 
   function clearLocalSession() {
     try {
@@ -67,6 +76,7 @@
   }
 
   function beginExit() {
+    clearInternalNavigationPending();
     try {
       sessionStorage.setItem(EXIT_MARKER, "1");
     } catch (error) {
@@ -79,9 +89,11 @@
 
   function markInternalNavigation() {
     sameOriginNavigationPending = true;
-    window.setTimeout(() => {
+    if (internalNavigationTimer !== null) window.clearTimeout(internalNavigationTimer);
+    internalNavigationTimer = window.setTimeout(() => {
       sameOriginNavigationPending = false;
-    }, 0);
+      internalNavigationTimer = null;
+    }, 15000);
   }
 
   function isSystemDestination(destination) {
@@ -144,12 +156,13 @@
   }
 
   window.addEventListener("pagehide", () => {
-    if (!sameOriginNavigationPending) beginExit();
-    sameOriginNavigationPending = false;
+    const isInternalNavigation = sameOriginNavigationPending;
+    clearInternalNavigationPending();
+    if (!isInternalNavigation) beginExit();
   });
 
   window.addEventListener("pageshow", event => {
-    sameOriginNavigationPending = false;
+    clearInternalNavigationPending();
     if (!event.persisted) return;
     try {
       if (sessionStorage.getItem(EXIT_MARKER) !== "1") return;

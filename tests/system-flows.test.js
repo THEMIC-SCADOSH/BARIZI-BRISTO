@@ -87,7 +87,14 @@ function createSessionGuardHarness(exitMarker) {
       addEventListener(name, listener) { navigationListeners.set(name, listener); }
     },
     addEventListener(name, listener) { windowListeners.set(name, listener); },
-    setTimeout(callback) { timers.push(callback); }
+    setTimeout(callback, delay) {
+      const timer = { callback, delay, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout(timer) {
+      if (timer) timer.cleared = true;
+    }
   };
   const document = {
     addEventListener(name, listener) { documentListeners.set(name, listener); }
@@ -391,12 +398,12 @@ test("concurrent checkout clicks create only one order", async () => {
   assert.equal(context.S.cart.length, 0);
 });
 
-test("login preserves the missing CAPTCHA message and explains invalid credentials", async () => {
+test("login preserves CAPTCHA errors, explains bad credentials, and requires a session", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "login.html"), "utf8");
   const script = html.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
   assert.ok(script, "login inline script exists");
 
-  let rendered = false, token = "", signInAttempts = 0, challengeResets = 0;
+  let rendered = false, token = "", loginResponse = "invalid", signInAttempts = 0, challengeResets = 0, navigations = 0;
   const authMessage = {
     textContent: "",
     className: "",
@@ -442,6 +449,9 @@ test("login preserves the missing CAPTCHA message and explains invalid credentia
       getSession: async () => ({ data: { session: null }, error: null }),
       signInWithPassword: async () => {
         signInAttempts++;
+        if (loginResponse === "missing-session") {
+          return { data: { user: { id: "customer-id" }, session: null }, error: null };
+        }
         return { data: null, error: new Error("Invalid login credentials") };
       }
     }
@@ -450,6 +460,7 @@ test("login preserves the missing CAPTCHA message and explains invalid credentia
     window: {
       bariziSupabase: db,
       bariziTurnstile: { mount: async () => challenge },
+      bariziNavigateWithinSystem() { navigations++; },
       setTimeout: () => 1
     },
     document: {
@@ -475,6 +486,13 @@ test("login preserves the missing CAPTCHA message and explains invalid credentia
   assert.match(authMessage.textContent, /email or password is incorrect/i);
   assert.equal(signInAttempts, 1);
   assert.equal(challengeResets, 1);
+
+  loginResponse = "missing-session";
+  await form.onsubmit({ preventDefault() {}, currentTarget: form });
+  assert.match(authMessage.textContent, /sign-in couldn't be completed/i);
+  assert.equal(signInAttempts, 2);
+  assert.equal(challengeResets, 2);
+  assert.equal(navigations, 0);
 });
 
 test("admin dashboard remains available when the optional rider list fails", async () => {
@@ -541,6 +559,7 @@ test("admin dashboard remains available when the optional rider list fails", asy
 test("internal navigation keeps the Barizi session", () => {
   const harness = createSessionGuardHarness(false);
   harness.window.bariziNavigateWithinSystem("chef.html", true);
+  assert.equal(harness.timers[0].delay, 15000);
   harness.windowListeners.get("pagehide")();
 
   assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), "saved-session");

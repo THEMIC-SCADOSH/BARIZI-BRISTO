@@ -119,7 +119,7 @@ function show(message="",success=false){
         options:{captchaToken}
       });
       if(error)throw error;
-      if(!data||!data.user)throw new Error("The sign-in response did not include an authenticated account.");
+      if(!data||!data.user||!data.session)throw new Error("The sign-in response did not include an authenticated session.");
       signedInUser=data.user;
     }catch(error){
       console.error("Sign-in failed.",error);
