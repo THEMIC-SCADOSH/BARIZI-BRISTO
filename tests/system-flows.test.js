@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const verifyPhone = require("../api/phone-verification");
 const startMpesa = require("../api/mpesa");
 
@@ -48,6 +51,71 @@ async function withEnvironment(values, fetchMock, callback) {
       else process.env[key] = value;
     }
   }
+}
+
+function createSessionGuardHarness(exitMarker) {
+  const source = fs.readFileSync(path.join(__dirname, "..", "supabase-client.js"), "utf8");
+  const localValues = new Map([["sb-epomafzfxamjklingsjp-auth-token", "saved-session"]]);
+  const sessionValues = new Map(exitMarker ? [["barizi-session-exit", "1"]] : []);
+  const localStorage = createStorage(localValues);
+  const sessionStorage = createStorage(sessionValues);
+  const windowListeners = new Map();
+  const documentListeners = new Map();
+  const navigationListeners = new Map();
+  const signOutScopes = [];
+  const timers = [];
+  const client = {
+    auth: {
+      signOut(options) {
+        signOutScopes.push(options.scope);
+        return Promise.resolve({ error: null });
+      }
+    }
+  };
+  const window = {
+    supabase: { createClient: () => client },
+    location: {
+      href: "https://barizi.test/customer.html",
+      origin: "https://barizi.test",
+      replace(url) { this.href = url; },
+      assign(url) { this.href = url; }
+    },
+    navigation: {
+      addEventListener(name, listener) { navigationListeners.set(name, listener); }
+    },
+    addEventListener(name, listener) { windowListeners.set(name, listener); },
+    setTimeout(callback) { timers.push(callback); }
+  };
+  const document = {
+    addEventListener(name, listener) { documentListeners.set(name, listener); }
+  };
+  vm.runInNewContext(source, {
+    window,
+    document,
+    localStorage,
+    sessionStorage,
+    URL,
+    console,
+    Promise
+  });
+  return {
+    documentListeners,
+    localStorage,
+    navigationListeners,
+    sessionStorage,
+    signOutScopes,
+    timers,
+    window,
+    windowListeners
+  };
+}
+
+function createStorage(values) {
+  return {
+    getItem(key) { return values.has(key) ? values.get(key) : null; },
+    setItem(key, value) { values.set(key, String(value)); },
+    removeItem(key) { values.delete(key); }
+  };
 }
 
 test("phone verification returns the normalized verified phone", async () => {
@@ -110,6 +178,90 @@ test("an invalid phone code does not issue browser trust", async () => {
     assert.equal(response.statusCode, 400);
     assert.equal(response.payload.trustedDeviceToken, undefined);
   });
+});
+
+test("internal navigation keeps the Barizi session", () => {
+  const harness = createSessionGuardHarness(false);
+  harness.window.bariziNavigateWithinSystem("chef.html", true);
+  harness.windowListeners.get("pagehide")();
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), "saved-session");
+  assert.deepEqual(harness.signOutScopes, []);
+});
+
+test("leaving Barizi clears the local session and requires login on return", () => {
+  const harness = createSessionGuardHarness(false);
+  harness.navigationListeners.get("navigate")({
+    destination: { url: "https://outside.example/" }
+  });
+  harness.windowListeners.get("pagehide")();
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+  assert.equal(harness.sessionStorage.getItem("barizi-session-exit"), "1");
+  assert.ok(harness.signOutScopes.every(scope => scope === "local"));
+});
+
+test("navigating to a same-origin page outside Barizi signs out", () => {
+  const harness = createSessionGuardHarness(false);
+  harness.navigationListeners.get("navigate")({
+    destination: { url: "https://barizi.test/unrecognized.html" }
+  });
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+  assert.equal(harness.sessionStorage.getItem("barizi-session-exit"), "1");
+});
+
+test("only external navigation in the current tab signs out", () => {
+  const harness = createSessionGuardHarness(false);
+  const click = harness.documentListeners.get("click");
+  const externalLink = target => ({
+    defaultPrevented: false,
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    target: {
+      closest: () => ({
+        href: "https://outside.example/",
+        target,
+        hasAttribute: () => false
+      })
+    }
+  });
+
+  click(externalLink("_blank"));
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), "saved-session");
+
+  click(externalLink(""));
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+});
+
+test("closing the page clears the local session", () => {
+  const harness = createSessionGuardHarness(false);
+  harness.windowListeners.get("pagehide")();
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+  assert.equal(harness.sessionStorage.getItem("barizi-session-exit"), "1");
+});
+
+test("returning after leaving starts without a saved session", () => {
+  const harness = createSessionGuardHarness(true);
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+  assert.equal(harness.sessionStorage.getItem("barizi-session-exit"), null);
+  assert.deepEqual(harness.signOutScopes, ["local"]);
+});
+
+test("returning to a restored page redirects to sign-in", () => {
+  const harness = createSessionGuardHarness(false);
+  harness.navigationListeners.get("navigate")({
+    destination: { url: "https://outside.example/" }
+  });
+  harness.windowListeners.get("pageshow")({ persisted: true });
+
+  assert.equal(harness.window.location.href, "https://barizi.test/login.html");
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
 });
 
 test("duplicate pending STK attempts return a conflict response", async () => {

@@ -33,7 +33,7 @@ document.querySelector("#app").classList.add("is-visible");
 async function startSetup(){
   const {data,error}=await db.auth.getSession();
   if(error)throw error;
-  if(!data.session){location.replace("login.html");return}
+  if(!data.session){window.bariziNavigateWithinSystem("login.html",true);return}
   accessToken=data.session.access_token;
   button.disabled=false;
 }
@@ -51,7 +51,7 @@ button.addEventListener("click",async()=>{
     if(!response.ok)throw new Error(result.error||"Initial administrator setup failed.");
     const {error}=await db.auth.refreshSession();
     if(error)throw error;
-    location.replace("admin.html");
+    window.bariziNavigateWithinSystem("admin.html",true);
   }catch(error){
     console.error("Initial administrator setup failed.",error);
     message.textContent=error.message||"Initial administrator setup failed. Please try again.";

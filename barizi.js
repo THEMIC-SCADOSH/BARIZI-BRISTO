@@ -152,13 +152,13 @@ async function initialize(){
 try{
 const {data:{user},error}=await DB.auth.getUser();
 if(error)throw error;
-if(!user){location.replace("login.html");return}
+if(!user){window.bariziNavigateWithinSystem("login.html",true);return}
 const {data:profile,error:profileError}=await DB.from("profiles").select("display_name,username").eq("id",user.id).maybeSingle();
 if(profileError)throw profileError;
 if(!profile)throw new Error("Your account profile was not found. Please contact the system administrator.");
 const role=roleKey(user.app_metadata&&user.app_metadata.barizi_role||"customer")||"customer";
 AUTH_USER={id:user.id,email:user.email,username:profile.username||user.email,name:profile.display_name||(user.user_metadata&&user.user_metadata.display_name)||user.email,role};
-if(role!==PAGE){location.replace(PAGE_TABS[role]?role+".html":"customer.html");return}
+if(role!==PAGE){window.bariziNavigateWithinSystem(PAGE_TABS[role]?role+".html":"customer.html",true);return}
 S.role=role;
 await loadRemoteState();
 if(role==="customer")restoreCustomerState(user.id);
@@ -203,7 +203,7 @@ const message=$("#phoneVerificationMessage");
 if(message)message.textContent=trusted?"This browser is verified for this account and phone.":"Verify this phone number before placing the order.";
 const placeOrder=$('[data-a="pay"]');if(placeOrder)placeOrder.disabled=!trusted;
 }
-function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
+function render(){const user=sessionUser(),a=$("#app");if(!user){window.bariziNavigateWithinSystem("login.html",true);return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
 const phoneInput=$("#ph");
 if(phoneInput){phoneInput.oninput=()=>{S.phone=phoneInput.value;syncPhoneVerificationUI()};syncPhoneVerificationUI()}
@@ -525,7 +525,7 @@ async function act(a,i,el){
 const user=sessionUser();if(!user)return;
 if(a=="logout"){
 saveState();const {error}=await DB.auth.signOut();if(error)throw error;
-AUTH_USER=null;location.replace("login.html");return
+AUTH_USER=null;window.bariziNavigateWithinSystem("login.html",true);return
 }
 if(a=="readNotification"){
 const {error}=await DB.from("barizi_notifications").update({read_at:new Date().toISOString()}).eq("id",i);

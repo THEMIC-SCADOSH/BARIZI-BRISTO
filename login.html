@@ -47,7 +47,7 @@ async function go(user){
     show("Your Barizi profile is not ready. Confirm your email if requested, then retry. Contact the system administrator if this continues.");
     return;
   }
-  location.replace(PAGES[roleFor(user)]);
+  window.bariziNavigateWithinSystem(PAGES[roleFor(user)],true);
 }
 
 function show(message="",success=false){

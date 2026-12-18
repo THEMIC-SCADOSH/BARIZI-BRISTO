@@ -112,7 +112,7 @@ form.addEventListener("submit",async event=>{
     if(refreshError)throw refreshError;
     const role=refreshData.session&&refreshData.session.user.app_metadata.barizi_role;
     if(!rolePages[role])throw new Error("The role was activated, but this account has no staff dashboard.");
-    location.replace(rolePages[role]);
+    window.bariziNavigateWithinSystem(rolePages[role],true);
   }catch(error){
     console.error("Could not accept the Barizi staff invitation.",error);
     if(isCaptchaError(error)&&challenge){

@@ -13,6 +13,10 @@ Set these in the Vercel project settings for the deployment environments you use
 
 Redeploy after setting or changing environment variables.
 
+## Session security
+
+The browser signs out locally when someone leaves a Barizi page in the current tab for a non-Barizi page or closes the tab. Navigating among Barizi pages keeps the session. Returning to Barizi after leaving requires signing in again. Opening a non-Barizi link in a separate tab does not sign out the current Barizi tab. The browser does not allow Barizi to close the tab itself.
+
 ## CAPTCHA for sign-in and account creation
 
 Set `CLOUDFLARE_TURNSTILE_SITE_KEY` in Vercel to the public site key for the Turnstile widget. In Supabase Authentication settings, enable CAPTCHA with Turnstile and enter the matching secret key there. Allow the deployed Barizi domain in the Turnstile widget configuration. The site key is returned by `/api/turnstile-config`; never put the Turnstile secret in browser code.
