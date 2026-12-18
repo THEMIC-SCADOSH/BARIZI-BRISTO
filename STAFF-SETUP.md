@@ -8,6 +8,7 @@ Set these in the Vercel project settings for the deployment environments you use
 
 - `SUPABASE_SERVICE_ROLE_KEY`: the Supabase project's service-role secret. Keep this server-side; never add it to HTML, JavaScript served to browsers, Git, or chat.
 - `BARIZI_INITIAL_ADMIN_EMAIL`: the exact email address of the existing, verified Supabase Auth account that should become the first administrator.
+- `BARIZI_STAFF_REDIRECT_URL` (optional): the staff invitation acceptance page URL. Defaults to `https://barizi-bristo.vercel.app/staff-accept.html`.
 - `SUPABASE_URL` (optional): defaults to this Barizi project's current Supabase URL. Set it if the project URL changes.
 
 Redeploy after setting or changing environment variables.
@@ -24,6 +25,10 @@ The allowlist is the bootstrap credential: configure it only for the intended ow
 
 ## Invite staff
 
-After the first administrator signs in, open **Users & rights** in the admin dashboard. Enter the staff member's email and role. Supabase sends the invitation email; the staff member sets their own password through Supabase Auth. The server assigns their role in `app_metadata`.
+In Supabase Authentication URL configuration, allow the staff acceptance URL from `BARIZI_STAFF_REDIRECT_URL` (or the default above). Then open **Users & rights** in the admin dashboard and enter the staff member's email and role. Supabase sends the invitation email with a pending role. The invitee opens the link, creates a password, completes Turnstile, and signs in with that password. Only then does the server move the pending role into `app_metadata.barizi_role` and route them to their role dashboard.
 
 Supported roles are `admin`, `chef`, `gate`, `rider`, and `accountant`. Self-registration continues to create customer accounts only.
+
+## Remove other sign-in accounts
+
+The owner account configured in `BARIZI_INITIAL_ADMIN_EMAIL` can use **Remove other sign-in accounts** under **Users & rights**. Type `DELETE OTHER AUTH USERS` to confirm. This deletes every Supabase Auth account except the owner; it does not delete profiles, orders, order items, menu items, or settings. Auth account deletion cannot be undone. Ensure `SUPABASE_SERVICE_ROLE_KEY` and `BARIZI_INITIAL_ADMIN_EMAIL` are configured in Vercel and redeploy before using this action.

@@ -151,6 +151,28 @@ console.error("Could not invite Barizi staff member.",error);
 message.textContent=error.message||"Could not send the staff invitation.";
 }finally{button.disabled=false}
 };
+const resetForm=$("#resetAuthForm");
+if(resetForm)resetForm.onsubmit=async ev=>{
+ev.preventDefault();
+const button=resetForm.querySelector('button[type="submit"]'),message=$("#resetAuthMessage");
+button.disabled=true;message.textContent="Removing other Auth accounts...";
+try{
+const {data,error}=await DB.auth.getSession();
+if(error)throw error;
+if(!data.session)throw new Error("Your session expired. Sign in again.");
+const response=await fetch("/api/staff-provision",{
+method:"POST",
+headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+body:JSON.stringify({action:"reset-auth-users",confirmation:$("#resetAuthConfirmation").value})
+});
+const result=await response.json();
+if(!response.ok)throw new Error(result.error||"Could not reset Auth accounts.");
+message.textContent=result.message;resetForm.reset();
+}catch(error){
+console.error("Could not remove other Barizi Auth accounts.",error);
+message.textContent=error.message||"Could not reset Auth accounts.";
+}finally{button.disabled=false}
+};
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
 function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
@@ -396,7 +418,15 @@ if(S.tab=="users")return T+`<div class="card">
 <button class="p" type="submit">Send invitation</button>
 </form>
 <p id="staffInviteMessage" role="status" aria-live="polite"></p>
-<p class="mut">Supported roles: admin, chef, gate, rider, accountant. Self-registration always creates a customer account.</p>
+<p class="mut">Roles activate only after the invitee accepts the email, creates a password, and signs in. Self-registration always creates a customer account.</p>
+<hr>
+<h3>Remove other sign-in accounts</h3>
+<p class="alert">This removes every Supabase Auth account except the allowlisted owner. It does not erase orders, profiles, menu items, or settings. This action cannot be undone.</p>
+<form id="resetAuthForm">
+<label>Type <code>DELETE OTHER AUTH USERS</code> to confirm<br><input id="resetAuthConfirmation" autocomplete="off" required></label>
+<p><button class="d" type="submit">Remove other Auth accounts</button></p>
+</form>
+<p id="resetAuthMessage" role="status" aria-live="polite"></p>
 </div>`;
 if(S.tab=="riders")return T+`<table><tr><th>ID</th><th>Name</th><th>Phone</th><th>Deliveries</th><th>Commission</th></tr>${S.riders.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.n)}</td><td>${esc(r.ph)}</td><td>${r.done}</td><td>${KES(r.done*COMM)}</td></tr>`).join("")}</table><p class="mut">Rider sign-in accounts are created through Supabase Auth and assigned the rider role by an administrator.</p>`;
 if(S.tab=="q")return T+(S.queries.length?S.queries.map(q=>`<div class="card" style="margin:6px 0">${esc(q.t)} ${q.custom?`<span class="tag fast">custom</span>`:""}</div>`).join(""):`<p>No customer queries yet.</p>`);

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Accept staff invitation · Barizi Bristo</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="barizi.css">
+</head>
+<body class="login-page">
+<video class="login-video" autoplay muted loop playsinline aria-hidden="true">
+  <source src="barizi pics/login-background.mp4" type="video/mp4">
+</video>
+<header class="login-header">
+  <div><h1>Barizi Bristo</h1><small>Staff invitation</small></div>
+  <a href="login.html" style="color:inherit">Back to sign in</a>
+</header>
+<main id="app" class="is-visible">
+  <section class="card auth-card">
+    <h2>Accept staff invitation</h2>
+    <p id="acceptMessage" role="status" aria-live="polite">Checking your invitation link...</p>
+    <form id="acceptForm" hidden>
+      <label for="staffPassword">Create a password (8+ characters)</label>
+      <p><input id="staffPassword" type="password" autocomplete="new-password" minlength="8" required></p>
+      <label for="staffPasswordConfirm">Confirm password</label>
+      <p><input id="staffPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required></p>
+      <p class="mut">Complete the security check to sign in and activate your assigned role.</p>
+      <div id="staffAcceptCaptcha" class="turnstile-widget"></div>
+      <p id="staffAcceptCaptchaMessage" class="turnstile-message" hidden></p>
+      <button class="p" type="submit">Set password &amp; accept invitation</button>
+    </form>
+    <p><a href="login.html">Return to sign in</a></p>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
+<script src="barizi-turnstile.js"></script>
+<script>
+const db=window.bariziSupabase;
+const form=document.querySelector("#acceptForm");
+const message=document.querySelector("#acceptMessage");
+const button=form.querySelector('button[type="submit"]');
+let invitedUser=null,passwordSaved=false,challengePromise;
+const captchaMessage=document.querySelector("#staffAcceptCaptchaMessage");
+const isCaptchaError=error=>/captcha|turnstile|challenge/i.test(String(error&&error.code||"")+" "+String(error&&error.message||""));
+const rolePages={admin:"admin.html",chef:"chef.html",gate:"gate.html",rider:"rider.html",accountant:"accountant.html"};
+
+async function initialize(){
+  const {data,error}=await db.auth.getSession();
+  if(error)throw error;
+  if(!data.session){
+    throw new Error("This invitation link is missing or expired. Open the latest invite email.");
+  }
+  invitedUser=data.session.user;
+  if(!invitedUser.email_confirmed_at&&!invitedUser.confirmed_at){
+    throw new Error("Confirm this invitation from your email before setting a password.");
+  }
+  message.textContent="Create a password to finish accepting your staff invitation.";
+  form.hidden=false;
+  challengePromise=window.bariziTurnstile.mount(
+    document.querySelector("#staffAcceptCaptcha"),
+    captchaMessage
+  );
+}
+
+form.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const password=document.querySelector("#staffPassword").value;
+  const confirmation=document.querySelector("#staffPasswordConfirm").value;
+  if(password!==confirmation){
+    message.className="alert";
+    message.textContent="The passwords do not match.";
+    return;
+  }
+
+  button.disabled=true;
+  let challenge;
+  try{
+    challenge=await challengePromise;
+    if(!challenge.ready)throw new Error("The security check could not load. Refresh and try again.");
+    const captchaToken=challenge.getToken();
+    if(!captchaToken){
+      challenge.setError("Complete the security check before continuing.");
+      return;
+    }
+
+    if(!passwordSaved){
+      const {error}=await db.auth.updateUser({password});
+      if(error)throw error;
+      passwordSaved=true;
+    }
+    const {data:signInData,error:signInError}=await db.auth.signInWithPassword({
+      email:invitedUser.email,
+      password,
+      options:{captchaToken}
+    });
+    if(signInError)throw signInError;
+    if(!signInData.session)throw new Error("Password sign-in did not create an authenticated session. Try again.");
+
+    const response=await fetch("/api/staff-provision",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        Authorization:`Bearer ${signInData.session.access_token}`
+      },
+      body:JSON.stringify({action:"accept"})
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Could not activate the invited staff role.");
+
+    const {data:refreshData,error:refreshError}=await db.auth.refreshSession();
+    if(refreshError)throw refreshError;
+    const role=refreshData.session&&refreshData.session.user.app_metadata.barizi_role;
+    if(!rolePages[role])throw new Error("The role was activated, but this account has no staff dashboard.");
+    location.replace(rolePages[role]);
+  }catch(error){
+    console.error("Could not accept the Barizi staff invitation.",error);
+    if(isCaptchaError(error)&&challenge){
+      challenge.setError("CAPTCHA verification failed or expired. Complete a new security check.");
+    }
+    message.className="alert";
+    message.textContent=error.message||"Could not accept the invitation. Please try again.";
+  }finally{
+    if(challenge)challenge.reset();
+    button.disabled=false;
+  }
+});
+
+initialize().catch(error=>{
+  console.error("Staff invitation could not be verified.",error);
+  message.className="alert";
+  message.textContent=error.message||"Could not verify this invitation.";
+});
+</script>
+</body>
+</html>

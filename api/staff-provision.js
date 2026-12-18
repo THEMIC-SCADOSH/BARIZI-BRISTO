@@ -43,6 +43,30 @@ function requestBody(request) {
   return null;
 }
 
+async function listAuthUsers(serviceRoleKey, supabaseUrl) {
+  const allUsers = [];
+  for (let page = 1; ; page++) {
+    const result = await supabaseRequest(`admin/users?page=${page}&per_page=1000`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${serviceRoleKey}` }
+    }, serviceRoleKey, supabaseUrl);
+    if (!Array.isArray(result.users)) {
+      throw new Error("Supabase returned an unexpected user list.");
+    }
+    allUsers.push(...result.users);
+    if (result.users.length < 1000) return allUsers;
+  }
+}
+
+function hasPasswordAuthentication(accessToken) {
+  try {
+    const payload = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8"));
+    return Array.isArray(payload.amr) && payload.amr.some(method => method.method === "password");
+  } catch {
+    return false;
+  }
+}
+
 module.exports = async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -81,18 +105,9 @@ module.exports = async function handler(request, response) {
         return sendError(response, 403, "Use the verified account configured for initial administrator setup.");
       }
 
-      for (let page = 1; ; page++) {
-        const users = await supabaseRequest(`admin/users?page=${page}&per_page=1000`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${serviceRoleKey}` }
-        }, serviceRoleKey, supabaseUrl);
-        if (!Array.isArray(users.users)) {
-          throw new Error("Supabase returned an unexpected user list.");
-        }
-        if (users.users.some(account => account.app_metadata && account.app_metadata.barizi_role === "admin")) {
-          return sendError(response, 409, "An administrator already exists. Initial setup is closed.");
-        }
-        if (users.users.length < 1000) break;
+      const users = await listAuthUsers(serviceRoleKey, supabaseUrl);
+      if (users.some(account => account.app_metadata && account.app_metadata.barizi_role === "admin")) {
+        return sendError(response, 409, "An administrator already exists. Initial setup is closed.");
       }
 
       const appMetadata = { ...(user.app_metadata || {}), barizi_role: "admin" };
@@ -102,6 +117,73 @@ module.exports = async function handler(request, response) {
         body: JSON.stringify({ app_metadata: appMetadata })
       }, serviceRoleKey, supabaseUrl);
       return response.status(200).json({ message: "Initial administrator role assigned." });
+    }
+
+    if (body.action === "accept") {
+      const appMetadata = user.app_metadata || {};
+      const role = appMetadata.barizi_pending_role;
+      if (!user.email_confirmed_at && !user.confirmed_at) {
+        return sendError(response, 403, "Accept the invitation from your verified email before setting up staff access.");
+      }
+      if (!STAFF_ROLES.has(role)) {
+        return sendError(response, 403, "This account has no pending staff invitation.");
+      }
+      if (!hasPasswordAuthentication(accessToken[1])) {
+        return sendError(response, 403, "Set your password, then sign in with it to activate your staff role.");
+      }
+
+      const activeMetadata = { ...appMetadata };
+      delete activeMetadata.barizi_pending_role;
+      delete activeMetadata.barizi_invited_at;
+      await supabaseRequest(`admin/users/${encodeURIComponent(user.id)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({
+          app_metadata: { ...activeMetadata, barizi_role: role }
+        })
+      }, serviceRoleKey, supabaseUrl);
+      return response.status(200).json({ message: "Invitation accepted.", role });
+    }
+
+    if (body.action === "reset-auth-users") {
+      const ownerEmail = (process.env.BARIZI_INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
+      if (!ownerEmail) {
+        return sendError(response, 503, "The account reset is not configured for the owner.");
+      }
+      if (!user.email || user.email.toLowerCase() !== ownerEmail ||
+          !(user.email_confirmed_at || user.confirmed_at) ||
+          !user.app_metadata || user.app_metadata.barizi_role !== "admin") {
+        return sendError(response, 403, "Only the verified owner administrator can reset other accounts.");
+      }
+      if (body.confirmation !== "DELETE OTHER AUTH USERS") {
+        return sendError(response, 400, "Confirm the account reset before continuing.");
+      }
+
+      const users = await listAuthUsers(serviceRoleKey, supabaseUrl);
+      const owner = users.find(account => account.id === user.id &&
+        typeof account.email === "string" && account.email.toLowerCase() === ownerEmail);
+      if (!owner) {
+        return sendError(response, 409, "The configured owner account could not be verified in the Auth user list.");
+      }
+
+      let deleted = 0;
+      for (const account of users) {
+        if (account.id === owner.id) continue;
+        try {
+          await supabaseRequest(`admin/users/${encodeURIComponent(account.id)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${serviceRoleKey}` }
+          }, serviceRoleKey, supabaseUrl);
+          deleted++;
+        } catch (error) {
+          console.error("Could not delete a non-owner Barizi Auth account.", error);
+          return sendError(response, 502, `Deleted ${deleted} other Auth account(s), but another account could not be removed. Check Supabase Auth users before retrying.`);
+        }
+      }
+      return response.status(200).json({
+        message: `Removed ${deleted} other Auth account(s). Business records, menu, and settings were not changed.`,
+        deleted
+      });
     }
 
     if (body.action !== "invite") {
@@ -118,7 +200,9 @@ module.exports = async function handler(request, response) {
       return sendError(response, 403, "Only an administrator can invite staff.");
     }
 
-    const invitation = await supabaseRequest("invite", {
+    const staffRedirectUrl = process.env.BARIZI_STAFF_REDIRECT_URL ||
+      "https://barizi-bristo.vercel.app/staff-accept.html";
+    const invitation = await supabaseRequest(`invite?redirect_to=${encodeURIComponent(staffRedirectUrl)}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceRoleKey}` },
       body: JSON.stringify({ email })
@@ -131,15 +215,21 @@ module.exports = async function handler(request, response) {
         method: "PUT",
         headers: { Authorization: `Bearer ${serviceRoleKey}` },
         body: JSON.stringify({
-          app_metadata: { ...(invitedUser.app_metadata || {}), barizi_role: body.role }
+          app_metadata: {
+            ...(invitedUser.app_metadata || {}),
+            barizi_pending_role: body.role,
+            barizi_invited_at: new Date().toISOString()
+          }
         })
       }, serviceRoleKey, supabaseUrl);
     } catch (error) {
       console.error("The staff invitation was sent, but its role could not be assigned.", error);
-      return sendError(response, 502, "The invitation was sent, but the staff role could not be assigned. Keep this account on customer access until an administrator assigns its role in Supabase.");
+      return sendError(response, 502, "The invitation was sent, but its pending role could not be recorded. Do not treat this account as staff until an administrator resolves it in Supabase.");
     }
 
-    return response.status(200).json({ message: `Invitation sent to ${email} as ${body.role}.` });
+    return response.status(200).json({
+      message: `Invitation sent to ${email}. The ${body.role} role activates after the invitee sets a password and signs in.`
+    });
   } catch (error) {
     console.error("Barizi staff provisioning failed.", error);
     const status = error.status >= 400 && error.status < 500 ? error.status : 500;
