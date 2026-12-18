@@ -28,6 +28,7 @@ function normalizeKenyanPhone(value) {
 async function supabaseRequest(url, apiKey, options) {
   const result = await fetch(url, {
     ...options,
+    signal: AbortSignal.timeout(15000),
     headers: {
       apikey: apiKey,
       "Content-Type": "application/json",
@@ -67,6 +68,7 @@ async function sendSms(phone, message) {
   }
   const response = await fetch(`${host}/version1/messaging`, {
     method: "POST",
+    signal: AbortSignal.timeout(15000),
     headers: {
       apiKey,
       Accept: "application/json",
@@ -173,7 +175,7 @@ module.exports = async function handler(request, response) {
     if (verified !== true) {
       return respond(response, 400, { error: "The code is incorrect, expired, or already used. Request a new code." });
     }
-    return respond(response, 200, { message: "Phone number verified." });
+    return respond(response, 200, { message: "Phone number verified.", phone });
   } catch (error) {
     console.error("Barizi phone verification failed.", error);
     const status = error.status >= 400 && error.status < 500 ? error.status : 500;

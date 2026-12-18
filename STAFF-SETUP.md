@@ -13,9 +13,13 @@ Set these in the Vercel project settings for the deployment environments you use
 
 Redeploy after setting or changing environment variables.
 
+## CAPTCHA for sign-in and account creation
+
+Set `CLOUDFLARE_TURNSTILE_SITE_KEY` in Vercel to the public site key for the Turnstile widget. In Supabase Authentication settings, enable CAPTCHA with Turnstile and enter the matching secret key there. Allow the deployed Barizi domain in the Turnstile widget configuration. The site key is returned by `/api/turnstile-config`; never put the Turnstile secret in browser code.
+
 ## SMS verification and M-Pesa STK
 
-Apply `supabase/migrations/20261218121500_verified_checkout_and_role_transitions.sql` after `20261218043958_barizi_supabase_integration.sql`, then apply `supabase/migrations/20261218164000_in_app_order_notifications.sql` before deploying this notification-enabled checkout code. Test with provider sandbox accounts before using production credentials or accepting live payments.
+Before applying migrations, check Supabase migration history and the live schema. If a migration was already run manually, do not run its SQL again; reconcile its history entry first. Apply any missing migrations in timestamp order: `20261218043958_barizi_supabase_integration.sql`, `20261218044435_restaurant_settings_read_policy.sql`, `20261218091905_preserve_orders_on_auth_user_delete.sql`, `20261218121500_verified_checkout_and_role_transitions.sql`, `20261218142631_in_app_order_notifications.sql`, then `20261218142646_limit_rider_order_visibility.sql`. The last migration restricts riders to orders assigned to their authenticated rider account. Deploy the matching application code only after the required migrations are present. Test with provider sandbox accounts before using production credentials or accepting live payments.
 
 Set these additional Vercel environment variables. Keep every value server-side; do not use `NEXT_PUBLIC_` prefixes or put secrets in frontend files:
 
@@ -58,4 +62,4 @@ Supported roles are `admin`, `chef`, `gate`, `rider`, and `accountant`. Self-reg
 
 ## Remove other sign-in accounts
 
-The owner account configured in `BARIZI_INITIAL_ADMIN_EMAIL` can use **Remove other sign-in accounts** under **Users & rights**. Type `DELETE OTHER AUTH USERS` to confirm. This deletes every Supabase Auth account except the owner and its associated profile. Orders and order items remain; customer ownership is detached, while the saved order name and phone remain for history. Menu items and settings are not changed. Auth account deletion cannot be undone. The migration `20261218120000_preserve_orders_on_auth_user_delete.sql` must be applied before using this action. Ensure `SUPABASE_SERVICE_ROLE_KEY` and `BARIZI_INITIAL_ADMIN_EMAIL` are configured in Vercel and redeploy before using it.
+The owner account configured in `BARIZI_INITIAL_ADMIN_EMAIL` can use **Remove other sign-in accounts** under **Users & rights**. Type `DELETE OTHER AUTH USERS` to confirm. This deletes every Supabase Auth account except the owner and its associated profile. Orders and order items remain; customer ownership is detached, while the saved order name and phone remain for history. Menu items and settings are not changed. Auth account deletion cannot be undone. The migration `20261218091905_preserve_orders_on_auth_user_delete.sql` must be applied before using this action. Ensure `SUPABASE_SERVICE_ROLE_KEY` and `BARIZI_INITIAL_ADMIN_EMAIL` are configured in Vercel and redeploy before using it.

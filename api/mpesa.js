@@ -53,6 +53,7 @@ async function supabaseRequest(url, serviceRoleKey, options) {
   if (!response.ok) {
     const error = new Error(data.message || data.msg || data.hint || "Supabase request failed.");
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;
@@ -128,14 +129,18 @@ module.exports = async function handler(request, response) {
       !callbackUrl || !callbackToken || !shortcode || !passkey || !consumerKey || !consumerSecret) {
     return respond(response, 503, { error: "Safaricom Daraja configuration is incomplete." });
   }
-  if (!callbackUrl.startsWith("https://")) {
-    return respond(response, 503, { error: "The M-Pesa callback URL must use HTTPS." });
-  }
-
   const host = environment === "sandbox"
     ? "https://sandbox.safaricom.co.ke"
     : "https://api.safaricom.co.ke";
-  const callback = new URL(callbackUrl);
+  let callback;
+  try {
+    callback = new URL(callbackUrl);
+  } catch {
+    return respond(response, 503, { error: "The M-Pesa callback URL must be a valid HTTPS URL." });
+  }
+  if (callback.protocol !== "https:" || !callback.hostname) {
+    return respond(response, 503, { error: "The M-Pesa callback URL must be a valid HTTPS URL." });
+  }
   callback.searchParams.set("token", callbackToken);
 
   let paymentId;
@@ -219,6 +224,12 @@ module.exports = async function handler(request, response) {
       message: `STK prompt sent for KES ${amount}. Approve it on the verified phone to continue.`
     });
   } catch (error) {
+    if ((error.status === 400 &&
+         /payment request is already in progress/i.test(error.message)) ||
+        (error.code === "23505" &&
+         /barizi_one_pending_payment_per_order_stage/.test(error.message))) {
+      return respond(response, 409, { error: "An STK request is already pending. Check the phone before retrying." });
+    }
     console.error("Could not start Barizi M-Pesa STK payment.", error.message);
     if (paymentId && !stkAccepted) {
       try {
@@ -238,10 +249,6 @@ module.exports = async function handler(request, response) {
       return respond(response, 503, {
         error: "Safaricom accepted the STK request, but Barizi could not save its callback details. Do not retry yet; ask the restaurant to verify the payment."
       });
-    }
-    if (error.status === 400 &&
-        /payment request is already in progress/i.test(error.message)) {
-      return respond(response, 409, { error: "An STK request is already pending. Check the phone before retrying." });
     }
     const status = error.status >= 400 && error.status < 500 ? error.status : 502;
     return respond(response, status, {

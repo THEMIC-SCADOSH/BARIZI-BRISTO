@@ -8,6 +8,7 @@ function sendError(response, status, message) {
 async function supabaseRequest(path, options, serviceRoleKey, supabaseUrl) {
   const result = await fetch(`${supabaseUrl}/auth/v1/${path}`, {
     ...options,
+    signal: AbortSignal.timeout(15000),
     headers: {
       apikey: serviceRoleKey,
       "Content-Type": "application/json",

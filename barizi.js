@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s),KES=n=>"KES "+Math.round(n).toLocaleString();
 const WELCOME_CHAT=[{b:1,t:"Hello! I’m your meal advisor. Tell me what you like and your budget, or ask about a dish’s preparation time. I can note allergy information in this browser profile, but the chef must confirm ingredients and cross-contact."}];
 const S={role:"customer",tab:"menu",cart:[],kitchenClosed:false,nid:1001,staffRiders:[],
-phone:"0712 345 678",loc:"",
+phone:"",loc:"",
 menu:[
 {id:1,n:"Grilled tilapia & ugali",t:"wait",p:1200,tags:"protein,fish,low-fat",ok:1,range:"35–45 min"},
 {id:2,n:"Chicken pilau",t:"wait",p:950,tags:"rice,spiced,energy",ok:1,range:"30–40 min"},
@@ -11,10 +11,10 @@ menu:[
 {id:6,n:"Fresh passion juice",t:"ready",p:300,tags:"drink,vitamin c,light",ok:1,range:"10 min"},
 {id:7,n:"Fruit platter",t:"ready",p:550,tags:"fruit,fibre,vitamin,light",ok:1,range:"10 min"},
 {id:8,n:"Kenyan tea flask",t:"ready",p:250,tags:"drink,warm",ok:1,range:"10 min"}],
-orders:[],payments:[],notifications:[],queries:[],alerts:[],
+orders:[],payments:[],notifications:[],alerts:[],
 users:[],
 chat:WELCOME_CHAT.slice(),
-offers:["Sunset Buffet Night, Friday 7pm. Order 3+ wait-up dishes, get a free juice.","Pool-side Live Band, Saturday 4pm.","Weekday lunch offer: Samosa box + juice for KES 750."],
+offers:["Sunset Buffet Night: Contact reception for current dates, menu and terms.","Pool-side events: Contact reception for the current schedule and availability.","Weekday lunch packages: Contact reception for today's availability and pricing."],
 services:["Rooms & suites","Conference hall","Spa & massage","Weddings & events","Boat rides"]};
 const PAGE=document.body.dataset.page||"customer";
 const DB=window.bariziSupabase;
@@ -39,16 +39,24 @@ function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLo
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
 function loadState(){
-try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;delete cached.ledger;delete cached.riders;delete cached.notifications;Object.assign(S,cached)}}
-catch(error){console.error("Could not load shared Barizi data.",error);toast("Saved system data could not be loaded.")}
-S.customerCarts=S.customerCarts||{};S.customerProfiles=S.customerProfiles||{};S.customerChats=S.customerChats||{};
-S.customerAdvisor=S.customerAdvisor||{};
-const refreshWelcome=chat=>{if(Array.isArray(chat)&&chat[0]&&chat[0].b&&/recommend the safest dishes/.test(chat[0].t))chat[0]=WELCOME_CHAT[0]};
-refreshWelcome(S.chat);Object.keys(S.customerChats).forEach(id=>refreshWelcome(S.customerChats[id]));
+try{localStorage.removeItem("barizi-system-state")}
+catch(error){console.error("Could not clear obsolete shared Barizi browser data.",error);toast("Old shared browser data could not be cleared.")}
 S.users=[];S.role=PAGE;S.tab=PAGE_TABS[PAGE]||"menu"}
+function restoreCustomerState(userId){
+S.cart=[];S.phone="";S.loc="";S.chat=WELCOME_CHAT.slice();S.advisorProfile=null;
+try{
+const saved=JSON.parse(localStorage.getItem("barizi-customer-state:"+userId)||"null");
+if(!saved||typeof saved!=="object"||Array.isArray(saved))return;
+S.cart=Array.isArray(saved.cart)?saved.cart.map(item=>S.menu.find(menu=>String(menu.id)===String(item&&item.id))).filter(Boolean).map(menu=>({...menu})):[];
+S.phone=typeof saved.phone==="string"?saved.phone:"";
+S.loc=typeof saved.loc==="string"?saved.loc:"";
+if(Array.isArray(saved.chat))S.chat=saved.chat.filter(message=>message&&typeof message.t==="string").slice(-50).map(message=>({b:message.b===1?1:0,t:message.t}));
+if(saved.advisorProfile&&typeof saved.advisorProfile==="object"&&!Array.isArray(saved.advisorProfile))S.advisorProfile=saved.advisorProfile;
+}catch(error){console.error("Could not load this customer's saved browser data.",error);toast("Saved customer preferences could not be loaded.")}
+}
 function saveState(){
-try{const u=AUTH_USER;if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}const cached={...S};delete cached.users;delete cached.orders;delete cached.menu;delete cached.notifications;localStorage.setItem("barizi-system-state",JSON.stringify(cached))}
-catch(error){console.error("Could not save shared Barizi data.",error);toast("Could not save shared data. Enable browser storage to share updates between pages.")}
+try{if(!AUTH_USER||AUTH_USER.role!=="customer")return;const cached={cart:S.cart,phone:S.phone,loc:S.loc,chat:S.chat,advisorProfile:S.advisorProfile||null};localStorage.setItem("barizi-customer-state:"+AUTH_USER.id,JSON.stringify(cached))}
+catch(error){console.error("Could not save this customer's browser data.",error);toast("Could not save your preferences in this browser.")}
 }
 loadState();
 function mapMenuRow(row){return{id:Number(row.id),n:row.name,t:row.kind,p:Number(row.price),tags:row.tags||"",ok:row.available?1:0,range:row.time_range||""}}
@@ -135,10 +143,14 @@ AUTH_USER={id:user.id,email:user.email,username:profile.username||user.email,nam
 if(role!==PAGE){location.replace(PAGE_TABS[role]?role+".html":"customer.html");return}
 S.role=role;
 await loadRemoteState();
+if(role==="customer")restoreCustomerState(user.id);
 if(role==="gate"||role==="admin")await loadStaffRiders();
 render();
 if(!remoteRefreshTimer)remoteRefreshTimer=setInterval(()=>{
-if(document.visibilityState==="hidden")return;
+const activeElement=document.activeElement;
+if(document.visibilityState==="hidden"||
+   (PAGE==="customer"&&S.tab==="cart")||
+   (activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(activeElement.tagName)))return;
 loadRemoteState().then(()=>{
 if(PAGE==="gate"||PAGE==="admin")return loadStaffRiders();
 }).then(render).catch(error=>console.error("Could not refresh Barizi order status.",error));
@@ -164,12 +176,15 @@ function render(){const user=sessionUser(),a=$("#app");if(!user){location.replac
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
 const phoneInput=$("#ph");
 if(phoneInput)phoneInput.oninput=()=>{
+S.phone=phoneInput.value;
 if(verifiedPhoneNumber&&normalizePhone(phoneInput.value)!==verifiedPhoneNumber)verifiedPhoneNumber="";
 const message=$("#phoneVerificationMessage");
 if(message)message.textContent=verifiedPhoneNumber?"Phone verified.":"Verify this phone number before placing the order.";
 const placeOrder=$('[data-a="pay"]');
 if(placeOrder)placeOrder.disabled=verifiedPhoneNumber!==normalizePhone(phoneInput.value);
 };
+const locationInput=$("#loc");
+if(locationInput)locationInput.oninput=()=>{S.loc=locationInput.value};
 const inviteForm=$("#staffInviteForm");
 if(inviteForm)inviteForm.onsubmit=async ev=>{
 ev.preventDefault();
@@ -219,7 +234,7 @@ const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(repor
 function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
 if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Orders are sent to the kitchen only after Safaricom confirms the STK payment. Wait-up dishes require 80% upfront and the remaining 20% by STK at delivery.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
 if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
-return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${c.n} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":c.range}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
+return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${esc(c.n)} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":esc(c.range)}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
 <label>Verified Kenyan mobile number for M-Pesa STK and phone verification<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
 <p><button type="button" data-a="sendPhoneCode">Send phone verification code by SMS</button></p>
 <label>6-digit phone verification code<br><input id="phoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
@@ -239,8 +254,8 @@ ${o.status=="enroute"||o.status=="arrived"?`<p class="mut">Rider: ${esc(o.rider)
 ${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${esc(o.id)}">I received my order</button>`:""}</div>`}).join(""):`<p>No orders yet.</p>`)+`</section>`}
 if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
 if(S.tab=="offers")return T+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map((offer,i)=>{const visual=OFFER_VISUALS[i];if(!visual)return `<div class="card">${esc(offer)}</div>`;const details=String(offer).replace(/^[^,:]+[:,]\s*/,"");return `<article class="card offer-card"><h3>${visual.title}</h3><img src="${visual.image}" alt="${visual.alt}"><p>${esc(details)}</p></article>`}).join("")}</div>`;
-return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map((service,i)=>{const visual=SERVICE_VISUALS[i];if(!visual)return `<div class="card"><b>${esc(service)}</b><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div>`;return `<article class="card offer-card service-card"><h3>${esc(service)}</h3><img src="${visual.image}" alt="${visual.alt}"><div class="service-card-details"><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div></article>`}).join("")}</div>`}
-function card(m){const off=!m.ok||(S.kitchenClosed&&m.t=="wait");return `<div class="card"><div class="row sp"><b>${m.n}</b><span class="price">${KES(m.p)}</span></div><div>${m.tags.split(",").map(t=>`<span class="tag">${t}</span>`).join("")}</div><div class="row sp" style="margin-top:6px"><span class="tag ${m.t=="ready"?"fast":""}">${m.t=="ready"?"Ready · 10 min":"Cooked in "+m.range}</span>${off?`<span class="tag bad">Unavailable</span>`:`<button data-a="add" data-i="${m.id}">Add</button>`}</div></div>`}
+return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map((service,i)=>{const visual=SERVICE_VISUALS[i];if(!visual)return `<div class="card"><b>${esc(service)}</b><p class="mut">Contact reception directly to enquire or book.</p></div>`;return `<article class="card offer-card service-card"><h3>${esc(service)}</h3><img src="${visual.image}" alt="${visual.alt}"><div class="service-card-details"><p class="mut">Contact reception directly to enquire or book.</p></div></article>`}).join("")}</div>`}
+function card(m){const off=!m.ok||(S.kitchenClosed&&m.t=="wait");return `<div class="card"><div class="row sp"><b>${esc(m.n)}</b><span class="price">${KES(m.p)}</span></div><div>${m.tags.split(",").map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</div><div class="row sp" style="margin-top:6px"><span class="tag ${m.t=="ready"?"fast":""}">${m.t=="ready"?"Ready · 10 min":"Cooked in "+esc(m.range)}</span>${off?`<span class="tag bad">Unavailable</span>`:`<button data-a="add" data-i="${m.id}">Add</button>`}</div></div>`}
 /* CHAT BOT: rule-based, food and diet only */
 const REF="I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
 function advisorProfile(){S.advisorProfile=Object.assign({allergies:[],conditions:[],medications:[],diet:"none",likes:[],dislikes:[],budget:null,history:[],feedback:{}},S.advisorProfile||{});["allergies","conditions","medications","likes","dislikes","history"].forEach(k=>{if(!Array.isArray(S.advisorProfile[k]))S.advisorProfile[k]=[]});if(!S.advisorProfile.feedback||typeof S.advisorProfile.feedback!="object")S.advisorProfile.feedback={};return S.advisorProfile}
@@ -259,7 +274,7 @@ const greet=/^(hi|hello|hey|good (morning|afternoon|evening)|jambo|mambo)/.test(
 if(greet)return "Hello! Tell me your preference and, if relevant, any allergies, diet, health condition, medication, or price limit.";
 
 const time=S.menu.find(m=>q.includes(m.n.toLowerCase())||(m.n.toLowerCase().split(/\s+/).some(w=>w.length>3&&q.includes(w)))&&/long|time|minute|when|wait/.test(q));
-if(time)return `${time.n} takes about ${time.range}. ${time.t=="ready"?"It is ready now.":"It is cooked fresh for you."}`;
+if(time)return `${esc(time.n)} takes about ${esc(time.range)}. ${time.t=="ready"?"It is ready now.":"It is cooked fresh for you."}`;
 if(/recipe|how (do|to) (i )?(cook|make|prepare)|ingredients/.test(q))return REF;
 
 if(/allerg|intoleran/.test(q)){
@@ -330,10 +345,9 @@ if(!candidates.length)return "The kitchen is currently closed to these meals. Pl
 if(!scored.length)return "I can’t safely match that request with dishes in the current menu. Please tell me your allergies and health conditions, or ask the chef for a custom meal.";
 
 p.history.push(...scored.map(x=>x.m.n));p.history=p.history.slice(-12);
-S.queries.push({t:q,custom:/allerg|no |without|less|extra|custom|add/.test(q)});
 let intro=p.conditions.length||p.allergies.length? "Based on your remembered preferences and safety checks": "Here are my top picks";
 let r=intro+":";
-r+=scored.map((x,i)=>{const m=x.m,detail=x.why.length?x.why.join(" and "):("suitable for your request");return `<br>${i+1}. <b>${m.n}</b> — ${KES(m.p)}; ${detail}. ${m.t=="ready"?"Ready for 10-minute delivery.":"Time range: "+m.range+"."}`}).join("");
+r+=scored.map((x,i)=>{const m=x.m,detail=x.why.length?x.why.join(" and "):("suitable for your request");return `<br>${i+1}. <b>${esc(m.n)}</b> — ${KES(m.p)}; ${esc(detail)}. ${m.t=="ready"?"Ready for 10-minute delivery.":"Time range: "+esc(m.range)+"."}`}).join("");
 if(p.conditions.includes("diabetes")||p.conditions.includes("hypertension")||p.conditions.includes("ckd"))r+="<br><br><b>Safety note:</b> this is general food guidance; confirm restrictions with a clinician or dietitian.";
 if(/pregnan/.test(q)||/eating disorder|calorie/.test(q))r+="<br><br><b>Please confirm with a clinician:</b> pregnancy and eating-disorder needs require individual professional advice.";
 if(/allerg|no |without|less|extra|custom|add/.test(q))r+="<br>Add this as a special request when you place the order so the kitchen can review it. Ask the chef to confirm allergens and cross-contact.";
@@ -401,7 +415,7 @@ const genericRecommendation=/^(please )?(what|which)( do you)? (recommend|sugges
 const food=menuMention||genericRecommendation||/\b(recommend|recommendation|suggest)\b|food|meal|eat|diet|hungry|light|protein|fibre|fiber|vegetarian|vegan|halal|energy|drink|juice|dish|spicy|menu|order|budget|cheap|affordable|fruit|quick|hearty|allerg|intoleran/.test(q);
 if(!food)return "I can only help with Barizi menu choices, dietary preferences and preparation times. That’s outside my role, but the chef can help you choose a good meal. 😊";
 if(p.allergies.length){
-S.queries.push({t:q,custom:1});saveState();
+saveState();
 return `I’ve saved your allergy note in this browser profile (${esc(p.allergies.join(", "))}). The menu has no verified full ingredient or cross-contact data, so I can’t responsibly label or recommend any dish as allergy-safe. Please ask the chef to confirm before ordering. I can still check dish preparation times.`;
 }
 const candidates=S.menu.filter(m=>m.ok&&(!S.kitchenClosed||m.t!="wait"));
@@ -434,7 +448,7 @@ return `Based on the available menu and your preferences, here are options:<br>$
 }
 /* CHEF */
 function vChef(){const T=tabs([["orders","Orders"],["menu","Menu & availability"]]),queue=S.orders.filter(o=>["placed","preparing"].includes(o.status)&&["partial","received"].includes(o.paymentStatus));
-if(S.tab=="menu")return T+`<label class="row"><input type="checkbox" data-a="kc" ${S.kitchenClosed?"checked":""}> Kitchen partial closure (hides wait-up menu from customers)</label><div class="scroll"><table><tr><th>Dish</th><th>Type</th><th>Time range</th><th>Available</th></tr>${S.menu.map(m=>`<tr><td>${m.n}</td><td>${m.t}</td><td><input size="9" value="${m.range}" data-a="rng" data-i="${m.id}"></td><td><input type="checkbox" ${m.ok?"checked":""} data-a="av" data-i="${m.id}"></td></tr>`).join("")}</table></div>`;
+if(S.tab=="menu")return T+`<label class="row"><input type="checkbox" data-a="kc" ${S.kitchenClosed?"checked":""}> Kitchen partial closure (hides wait-up menu from customers)</label><div class="scroll"><table><tr><th>Dish</th><th>Type</th><th>Time range</th><th>Available</th></tr>${S.menu.map(m=>`<tr><td>${esc(m.n)}</td><td>${esc(m.t)}</td><td><input size="9" value="${esc(m.range)}" data-a="rng" data-i="${m.id}"></td><td><input type="checkbox" ${m.ok?"checked":""} data-a="av" data-i="${m.id}"></td></tr>`).join("")}</table></div>`;
 return T+(queue.length?queue.map(o=>`<div class="card" style="margin:10px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")}${o.custom?" · NOTE: "+esc(o.custom):""}</div><p class="mut">Payment confirmed · ${KES(o.paid)} received${o.due?` · ${KES(o.due)} remains due by STK at delivery`:""}</p><div class="row" style="margin-top:6px">
 ${o.status=="placed"?`<button class="p" data-a="prep" data-i="${esc(o.id)}">Start preparing</button>`:""}
 ${o.status=="preparing"?`<button class="p" data-a="pack" data-i="${esc(o.id)}">Pack &amp; send to gate</button>`:""}
@@ -452,7 +466,7 @@ const successful=S.payments.filter(p=>p.status=="succeeded"),total=successful.re
 return T+`<div class="row"><div class="card">Confirmed M-Pesa receipts <b>${KES(total)}</b></div><div class="card">Successful transactions <b>${successful.length}</b></div><div class="card">Pending STK requests <b>${pending}</b></div></div>${mpesaPaymentsTable(S.payments)}`}
 /* ADMIN */
 function mpesaPaymentsTable(payments){return payments.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Order</th><th>Stage</th><th>Phone</th><th>Amount</th><th>M-Pesa receipt</th><th>Status</th><th>Provider result</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${p.completed_at?esc(new Date(p.completed_at).toLocaleString()):esc(new Date(p.created_at).toLocaleString())}</td><td>${esc(p.orders&&p.orders.order_number||p.order_id)}</td><td>${esc(p.stage)}</td><td>${esc(p.phone)}</td><td>${KES(p.amount)}</td><td>${esc(p.receipt_number||"-")}</td><td>${esc(p.status)}</td><td>${esc(p.result_description||"-")}</td></tr>`).join("")}</tbody></table></div>`:`<p>No M-Pesa attempts have been recorded.</p>`}
-function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Customer queries"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
+function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Advisor activity"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
 if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments)}`;
 if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment notifications yet.");
 if(S.tab=="users")return T+`<div class="card">
@@ -478,7 +492,7 @@ if(S.tab=="users")return T+`<div class="card">
 <p id="resetAuthMessage" role="status" aria-live="polite"></p>
 </div>`;
 if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real invited Supabase Auth accounts with the active rider role.</p>`;
-if(S.tab=="q")return T+(S.queries.length?S.queries.map(q=>`<div class="card" style="margin:6px 0">${esc(q.t)} ${q.custom?`<span class="tag fast">custom</span>`:""}</div>`).join(""):`<p>No customer queries yet.</p>`);
+if(S.tab=="q")return T+`<p class="alert">Advisor questions are not delivered to staff. This page does not provide a shared customer-support inbox.</p>`;
 const f=checkFraud();return T+`<div class="row"><div class="card">Orders <b>${S.orders.length}</b></div><div class="card">Active <b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="card">Cancelled <b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="card">Alerts <b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):"<p>All clear.</p>"}`}
 /* ACTIONS */
 async function act(a,i,el){
@@ -552,7 +566,6 @@ await transitionOrder(o,"refund_processed",{refundReference:refundReference.trim
 }
 if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to order.")}
 if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v});S.chat.push({b:1,t:bot(v)})}
-if(a=="rec")toast("Reception will call you about “"+i+"”.");
 if(a=="kc")S.kitchenClosed=el.checked;
 if(a=="rng")S.menu.find(m=>m.id==i).range=el.value;
 if(a=="av")S.menu.find(m=>m.id==i).ok=el.checked?1:0;
