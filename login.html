@@ -19,11 +19,14 @@
 <div id="toast" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-client.js"></script>
+<script src="barizi-turnstile.js"></script>
 <script>
 const $=s=>document.querySelector(s),db=window.bariziSupabase;
 const PAGES={customer:"customer.html",chef:"chef.html",gate:"gate.html",rider:"rider.html",accountant:"accountant.html",admin:"admin.html"};
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const roleFor=user=>{const role=String(user.app_metadata&&user.app_metadata.barizi_role||"customer").toLowerCase();return PAGES[role]?role:"customer"};
+let signInCaptcha,signUpCaptcha;
+const isCaptchaError=error=>/captcha|turnstile|challenge/i.test(String(error&&error.code||"")+" "+String(error&&error.message||""));
 try{
   sessionStorage.removeItem("barizi-session");
   const cached=JSON.parse(localStorage.getItem("barizi-system-state")||"null");
@@ -41,13 +44,17 @@ async function go(user){
 }
 
 function show(message="",success=false){
-  $("#app").innerHTML=`<section class="card auth-card">
+  if(!$("#signInForm")){
+    $("#app").innerHTML=`<section class="card auth-card">
     <h2>Sign in</h2>
     <p class="mut">Sign in securely to Barizi Bristo.</p>
-    ${message?`<p class="${success?"mut":"alert"}" role="${success?"status":"alert"}">${esc(message)}</p>`:""}
+    <p id="authMessage" hidden></p>
     <form id="signInForm">
       <label>Email<br><input name="email" type="email" autocomplete="email" required autofocus></label>
       <p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p>
+      <p class="mut">Complete the security check to sign in.</p>
+      <div id="signInCaptcha" class="turnstile-widget"></div>
+      <p id="signInCaptchaMessage" class="turnstile-message" hidden></p>
       <p><a href="reset-password.html">Forgot your password?</a></p>
       <button class="p" type="submit">Sign in</button>
     </form>
@@ -60,36 +67,58 @@ function show(message="",success=false){
         <label>Your name<br><input name="name" autocomplete="name" required></label>
         <p><label>Email<br><input name="email" type="email" autocomplete="email" required></label></p>
         <p><label>Create a password (8+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="8" required></label></p>
+        <p class="mut">Complete the security check to create your account.</p>
+        <div id="signUpCaptcha" class="turnstile-widget"></div>
+        <p id="signUpCaptchaMessage" class="turnstile-message" hidden></p>
         <button class="p" type="submit">Create customer account</button>
       </form>
     </dialog>
   </section>`;
 
+  signInCaptcha=window.bariziTurnstile.mount($("#signInCaptcha"),$("#signInCaptchaMessage"));
+  const dialog=$("#newCustomerDialog");
   $("#signInForm").onsubmit=async e=>{
     e.preventDefault();
     const form=e.currentTarget,button=form.querySelector('button[type="submit"]');
     button.disabled=true;
+    let challenge;
     try{
-      const {data,error}=await db.auth.signInWithPassword({email:form.elements.email.value.trim(),password:form.elements.password.value});
+      challenge=await signInCaptcha;
+      if(!challenge.ready){show("The security check could not load. Refresh the page and try again.");return}
+      const captchaToken=challenge.getToken();
+      if(!captchaToken){challenge.setError("Complete the security check; if it expired, solve the new challenge before signing in.");return}
+      const {data,error}=await db.auth.signInWithPassword(
+        {email:form.elements.email.value.trim(),password:form.elements.password.value},
+        {captchaToken}
+      );
       if(error)throw error;
       await go(data.user);
     }catch(error){
       console.error("Sign-in failed.",error);
-      show("Sign-in failed. Check your email and password, and confirm your email address.");
+      const captchaFailed=isCaptchaError(error);
+      if(captchaFailed&&challenge)challenge.setError("CAPTCHA verification failed or expired. Complete a new challenge and try again.");
+      show(captchaFailed?"CAPTCHA verification failed. Complete a new security check and try again.":"Sign-in failed. Check your email and password, and confirm your email address.");
     }finally{
+      if(challenge)challenge.reset();
       if(button.isConnected)button.disabled=false;
     }
   };
 
   $("#signUpForm").onsubmit=async e=>{
     e.preventDefault();
-    const form=e.currentTarget,errorBox=$("#signupError");
+    const form=e.currentTarget,errorBox=$("#signupError"),button=form.querySelector('button[type="submit"]');
+    let challenge;
     errorBox.hidden=true;
+    button.disabled=true;
     try{
+      challenge=await signUpCaptcha;
+      if(!challenge.ready){errorBox.textContent="The security check could not load. Refresh the page and try again.";errorBox.hidden=false;return}
+      const captchaToken=challenge.getToken();
+      if(!captchaToken){challenge.setError("Complete the security check; if it expired, solve the new challenge before creating an account.");return}
       const {data,error}=await db.auth.signUp({
         email:form.elements.email.value.trim(),
         password:form.elements.password.value,
-        options:{data:{display_name:form.elements.name.value.trim()}}
+        options:{data:{display_name:form.elements.name.value.trim()},captchaToken}
       });
       if(error)throw error;
       if(data.session)await go(data.user);
@@ -99,14 +128,27 @@ function show(message="",success=false){
       }
     }catch(error){
       console.error("Account creation failed.",error);
-      errorBox.textContent=error.message||"Could not create the account.";
+      if(isCaptchaError(error)&&challenge)challenge.setError("CAPTCHA verification failed or expired. Complete a new challenge and try again.");
+      errorBox.textContent=isCaptchaError(error)?"CAPTCHA verification failed. Please complete a new security check.":error.message||"Could not create the account.";
       errorBox.hidden=false;
+    }finally{
+      if(challenge)challenge.reset();
+      if(button.isConnected)button.disabled=false;
     }
   };
 
-  const dialog=$("#newCustomerDialog");
-  $("#newCustomer").onclick=()=>dialog.showModal();
+  $("#newCustomer").onclick=()=>{
+    dialog.showModal();
+    if(!signUpCaptcha)signUpCaptcha=window.bariziTurnstile.mount($("#signUpCaptcha"),$("#signUpCaptchaMessage"));
+  };
   $("#closeNewCustomer").onclick=()=>dialog.close();
+  }
+
+  const authMessage=$("#authMessage");
+  authMessage.textContent=message;
+  authMessage.className=success?"mut":"alert";
+  authMessage.setAttribute("role",success?"status":"alert");
+  authMessage.hidden=!message;
 }
 
 const backgroundVideo=$("#loginVideo"),audioToggle=$("#audioToggle"),app=$("#app");

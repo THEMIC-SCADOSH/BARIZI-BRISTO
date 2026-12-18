@@ -100,3 +100,6 @@ dialog::backdrop{background:rgba(0,0,0,.58)}
 .login-page .auth-card form p{margin:12px 0}
 .login-page .auth-card h2{font-size:clamp(26px,4vw,34px)}
 @media(prefers-reduced-motion:reduce){.login-page #app,.login-page #app.is-visible{transform:none;transition:none}.login-page #app.is-visible .auth-card{animation:none}}
+.login-page .turnstile-widget{min-height:65px;margin:12px 0}
+.login-page .turnstile-widget iframe{max-width:100%}
+.login-page .turnstile-message{font-size:13px;margin:8px 0}
