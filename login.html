@@ -45,6 +45,23 @@ const signInErrorMessage=error=>{
   if(/network|fetch|timeout|load failed|name_not_resolved/i.test(detail))return"We couldn't reach the sign-in service. Check your internet connection, then try again.";
   return"Sign-in couldn't be completed. Check your details and connection; contact the administrator if it continues.";
 };
+const passwordIcons={
+  show:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+  hide:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a14 14 0 0 1-3.1 4.1M6.2 6.2A15.4 15.4 0 0 0 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4.1-.8"></path></svg>'
+};
+function bindPasswordToggle(inputId,buttonId){
+  const input=$("#"+inputId),button=$("#"+buttonId);
+  if(!input||!button)return;
+  button.onclick=()=>{
+    const reveal=input.type==="password";
+    input.type=reveal?"text":"password";
+    const label=reveal?"Hide password":"Show password";
+    button.setAttribute("aria-label",label);
+    button.setAttribute("title",label);
+    button.setAttribute("aria-pressed",String(reveal));
+    button.innerHTML=reveal?passwordIcons.hide:passwordIcons.show;
+  };
+}
 try{
   sessionStorage.removeItem("barizi-session");
   const cached=JSON.parse(localStorage.getItem("barizi-system-state")||"null");
@@ -76,7 +93,7 @@ function show(message="",success=false){
     <p id="authMessage" hidden></p>
     <form id="signInForm">
       <label>Email<br><input name="email" type="email" autocomplete="email" required autofocus></label>
-      <p><label>Password<br><input name="password" type="password" autocomplete="current-password" required></label></p>
+      <p><label for="signInPassword">Password</label><span class="password-input-wrap"><input id="signInPassword" name="password" type="password" autocomplete="current-password" required><button id="toggleSignInPassword" class="password-visibility" type="button" aria-label="Show password" aria-pressed="false" title="Show password">${passwordIcons.show}</button></span></p>
       <p class="mut">Complete the security check to sign in.</p>
       <div id="signInCaptcha" class="turnstile-widget"></div>
       <p id="signInCaptchaMessage" class="turnstile-message" hidden></p>
@@ -91,7 +108,7 @@ function show(message="",success=false){
       <form id="signUpForm">
         <label>Your name<br><input name="name" autocomplete="name" required></label>
         <p><label>Email<br><input name="email" type="email" autocomplete="email" required></label></p>
-        <p><label>Create a password (8+ characters)<br><input name="password" type="password" autocomplete="new-password" minlength="8" required></label></p>
+        <p><label for="signUpPassword">Create a password (8+ characters)</label><span class="password-input-wrap"><input id="signUpPassword" name="password" type="password" autocomplete="new-password" minlength="8" required><button id="toggleSignUpPassword" class="password-visibility" type="button" aria-label="Show password" aria-pressed="false" title="Show password">${passwordIcons.show}</button></span></p>
         <p class="mut">Complete the security check to create your account.</p>
         <div id="signUpCaptcha" class="turnstile-widget"></div>
         <p id="signUpCaptchaMessage" class="turnstile-message" hidden></p>
@@ -100,6 +117,8 @@ function show(message="",success=false){
     </dialog>
   </section>`;
 
+  bindPasswordToggle("signInPassword","toggleSignInPassword");
+  bindPasswordToggle("signUpPassword","toggleSignUpPassword");
   signInCaptcha=window.bariziTurnstile.mount($("#signInCaptcha"),$("#signInCaptchaMessage"));
   const dialog=$("#newCustomerDialog");
   $("#signInForm").onsubmit=async e=>{

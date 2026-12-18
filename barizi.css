@@ -97,6 +97,11 @@ dialog::backdrop{background:rgba(0,0,0,.58)}
 .login-page .auth-card .mut{color:#425a55}
 .login-page .auth-card input{background:rgba(255,255,255,.84);color:#142522}
 .login-page .auth-card form input{width:100%;min-height:44px}
+.login-page .auth-card form .password-input-wrap{position:relative;display:block;width:min(100%,360px)}
+.login-page .auth-card form .password-input-wrap input{padding-right:50px}
+.login-page .password-visibility{position:absolute;top:50%;right:4px;display:grid;width:36px;height:36px;place-items:center;padding:6px;transform:translateY(-50%);border-color:transparent;background:transparent;color:#425a55}
+.login-page .password-visibility:hover{background:rgba(15,76,74,.08)}
+.login-page .password-visibility svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .login-page .auth-card form p{margin:12px 0}
 .login-page .auth-card h2{font-size:clamp(26px,4vw,34px)}
 @media(prefers-reduced-motion:reduce){.login-page #app,.login-page #app.is-visible{transform:none;transition:none}.login-page #app.is-visible .auth-card{animation:none}}

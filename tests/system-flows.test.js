@@ -412,11 +412,18 @@ test("login preserves CAPTCHA errors, explains bad credentials, and requires a s
   };
   const challengeMessage = {};
   const button = { disabled: false, isConnected: true };
+  const signInPassword = { value: "wrong", type: "password" };
+  const signUpPassword = { value: "new-password", type: "password" };
+  const makeToggle = () => ({
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; }
+  });
+  const signInToggle = makeToggle(), signUpToggle = makeToggle();
   const form = {
-    elements: { email: { value: "guest@example.test" }, password: { value: "wrong" } },
+    elements: { email: { value: "guest@example.test" }, password: signInPassword },
     querySelector: () => button
   };
-  const signUpForm = { querySelector: () => button, elements: {} };
+  const signUpForm = { querySelector: () => button, elements: { password: signUpPassword } };
   const dialog = { showModal() {}, close() {} };
   const app = {
     classList: { contains: () => false, add() {} },
@@ -426,6 +433,10 @@ test("login preserves CAPTCHA errors, explains bad credentials, and requires a s
     ["#app", app],
     ["#signInForm", form],
     ["#authMessage", authMessage],
+    ["#signInPassword", signInPassword],
+    ["#signUpPassword", signUpPassword],
+    ["#toggleSignInPassword", signInToggle],
+    ["#toggleSignUpPassword", signUpToggle],
     ["#signInCaptcha", {}],
     ["#signInCaptchaMessage", challengeMessage],
     ["#newCustomerDialog", dialog],
@@ -476,6 +487,15 @@ test("login preserves CAPTCHA errors, explains bad credentials, and requires a s
 
   vm.runInNewContext(script[1], context);
   await new Promise(resolve => setImmediate(resolve));
+  signInToggle.onclick();
+  assert.equal(signInPassword.type, "text");
+  assert.equal(signInToggle.attributes["aria-pressed"], "true");
+  assert.equal(signInToggle.attributes["aria-label"], "Hide password");
+  signInToggle.onclick();
+  assert.equal(signInPassword.type, "password");
+  assert.equal(signInToggle.attributes["aria-pressed"], "false");
+  signUpToggle.onclick();
+  assert.equal(signUpPassword.type, "text");
   await form.onsubmit({ preventDefault() {}, currentTarget: form });
   assert.match(challengeMessage.textContent, /security check hasn't completed/i);
   assert.equal(signInAttempts, 0);
