@@ -47,68 +47,6 @@ async function supabaseRequest(url, serviceRoleKey, options) {
   return data;
 }
 
-async function sendSms(phone, message) {
-  const apiKey = process.env.AFRICASTALKING_API_KEY;
-  const username = process.env.AFRICASTALKING_USERNAME;
-  const environment = process.env.AFRICASTALKING_ENVIRONMENT;
-  if (!apiKey || !username || !["sandbox", "production"].includes(environment)) {
-    throw new Error("Africa's Talking server configuration is incomplete.");
-  }
-  const host = environment === "sandbox"
-    ? "https://api.sandbox.africastalking.com"
-    : "https://api.africastalking.com";
-  const form = new URLSearchParams({ username, to: `+${phone}`, message });
-  if (process.env.AFRICASTALKING_SENDER_ID) form.set("from", process.env.AFRICASTALKING_SENDER_ID);
-  const response = await fetch(`${host}/version1/messaging`, {
-    method: "POST",
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      apiKey,
-      Accept: "application/json",
-      "Content-Type": "application/x-www-form-urlencoded"
-    },
-    body: form.toString()
-  });
-  const text = await response.text();
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error("Africa's Talking returned an unreadable response.");
-  }
-  const recipient = data.SMSMessageData &&
-    Array.isArray(data.SMSMessageData.Recipients) &&
-    data.SMSMessageData.Recipients[0];
-  if (!response.ok || !recipient ||
-      !["100", "101"].includes(String(recipient.statusCode))) {
-    throw new Error("Africa's Talking did not accept the status SMS.");
-  }
-}
-
-function statusMessage(order, action) {
-  const orderNumber = order.order_number || order.id;
-  if (action === "start_preparing") return `Barizi: Order ${orderNumber} is being prepared.`;
-  if (action === "pack") return `Barizi: Order ${orderNumber} is packed and waiting at the gate.`;
-  if (action === "dispatch") return `Barizi: Order ${orderNumber} is on the way with ${order.rider_name || "your assigned rider"}.`;
-  if (action === "arrive") {
-    const balance = Math.max(0, Number(order.total_amount) - Number(order.amount_paid));
-    return balance
-      ? `Barizi: Your rider has arrived for order ${orderNumber}. KES ${Math.round(balance)} balance will be requested by STK.`
-      : `Barizi: Your rider has arrived with order ${orderNumber}.`;
-  }
-  if (action === "deliver") return `Barizi: Order ${orderNumber} has been handed over. Confirm receipt in your account.`;
-  if (action === "customer_confirm") return `Barizi: Thank you for confirming receipt of order ${orderNumber}.`;
-  if (action === "cancel") {
-    return order.refund_status === "manual_review"
-      ? `Barizi: Order ${orderNumber} was cancelled. Accounts must review your M-Pesa refund; it is not automatic.`
-      : `Barizi: Order ${orderNumber} was cancelled.`;
-  }
-  if (action === "refund_processed") {
-    return `Barizi: Accounts marked the refund for order ${orderNumber} as processed. Reference: ${order.refund_reference}.`;
-  }
-  return "";
-}
-
 module.exports = async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -154,20 +92,9 @@ module.exports = async function handler(request, response) {
       })
     });
 
-    const notification = statusMessage(order, body.action);
-    let notificationWarning = "";
-    if (notification && order.phone) {
-      try {
-        await sendSms(order.phone, notification);
-      } catch (error) {
-        console.error("Order status changed but its SMS could not be sent.", error.message);
-        notificationWarning = "Order status was updated, but its SMS notification could not be sent.";
-      }
-    }
     return respond(response, 200, {
       message: "Order status updated.",
       order,
-      notificationWarning,
       actorId: user.id
     });
   } catch (error) {

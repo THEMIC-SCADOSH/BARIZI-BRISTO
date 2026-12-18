@@ -15,20 +15,30 @@ Redeploy after setting or changing environment variables.
 
 ## SMS verification and M-Pesa STK
 
-Apply `supabase/migrations/20261218121500_verified_checkout_and_role_transitions.sql` to Supabase after `20261218043958_barizi_supabase_integration.sql` and before deploying this checkout code. Test with provider sandbox accounts before using production credentials or accepting live payments.
+Apply `supabase/migrations/20261218121500_verified_checkout_and_role_transitions.sql` after `20261218043958_barizi_supabase_integration.sql`, then apply `supabase/migrations/20261218164000_in_app_order_notifications.sql` before deploying this notification-enabled checkout code. Test with provider sandbox accounts before using production credentials or accepting live payments.
 
 Set these additional Vercel environment variables. Keep every value server-side; do not use `NEXT_PUBLIC_` prefixes or put secrets in frontend files:
 
 - `BARIZI_OTP_HMAC_SECRET`: a randomly generated secret used to hash short-lived SMS verification codes.
-- `AFRICASTALKING_API_KEY` and `AFRICASTALKING_USERNAME`: Africa's Talking credentials for verification and order-status SMS.
+- `AFRICASTALKING_API_KEY` and `AFRICASTALKING_USERNAME`: Africa's Talking credentials for phone-verification OTP SMS only. Barizi order-status and payment notifications are in-app.
 - `AFRICASTALKING_ENVIRONMENT`: `sandbox` or `production`; `AFRICASTALKING_SENDER_ID` is optional if configured by the provider.
-- `MPESA_ENVIRONMENT`: `sandbox` or `production`.
-- `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, and `MPESA_PASSKEY`: Safaricom Daraja credentials for the selected environment.
-- `MPESA_TRANSACTION_TYPE`: `CustomerPayBillOnline` or `CustomerBuyGoodsOnline`, matching the shortcode configuration.
-- `MPESA_CALLBACK_URL`: the HTTPS URL `https://barizi-bristo.vercel.app/api/mpesa-callback`.
-- `MPESA_CALLBACK_TOKEN`: a long random token; the server adds it to the callback URL and checks it on every callback.
 
-In the Daraja portal, allow the callback URL for the same environment. Customers must verify a Kenyan mobile number by SMS before ordering. Wait-up items request 80% upfront and the remaining balance by STK when the assigned rider arrives; ready-only orders charge the full total upfront. The kitchen is notified only after a successful M-Pesa callback is reconciled. Failed and pending STK attempts remain in the accountant/admin M-Pesa ledger. Cancelled paid orders require the accountant to send the refund through the business M-Pesa channel and then record its receipt reference; Barizi does not issue refunds automatically.
+In Vercel, enter the left column exactly in the **Key** field and the corresponding instruction in the **Value** field:
+
+| Key | Value to enter |
+|---|---|
+| `MPESA_ENVIRONMENT` | `sandbox` while testing with sandbox credentials. Use `production` only with production credentials. |
+| `MPESA_CONSUMER_KEY` | Copy **Consumer Key** from your Daraja sandbox app's credentials. |
+| `MPESA_CONSUMER_SECRET` | Copy **Consumer Secret** from that same Daraja sandbox app. |
+| `MPESA_SHORTCODE` | Copy **Shortcode** from the sandbox Lipa Na M-Pesa Online test credentials. |
+| `MPESA_PASSKEY` | Copy **Passkey** from those same Lipa Na M-Pesa Online test credentials. |
+| `MPESA_TRANSACTION_TYPE` | `CustomerPayBillOnline` for a PayBill shortcode or `CustomerBuyGoodsOnline` for a Buy Goods shortcode. The code defaults to `CustomerPayBillOnline` if omitted. |
+| `MPESA_CALLBACK_URL` | `https://barizi-bristo.vercel.app/api/mpesa-callback` — your deployed HTTPS endpoint, not a URL copied from Daraja. Do not add a token query parameter. |
+| `MPESA_CALLBACK_TOKEN` | Generate a long random secret yourself (a password manager can do this). Daraja does not provide it. The server appends it to the callback URL and checks it on each callback. |
+
+Use the Consumer Key and Consumer Secret from the same Daraja app, and the Shortcode and Passkey from the same sandbox test credentials; do not mix sandbox and production credentials. Keep credentials only in Vercel—never paste them into chat, commit them, or put them in browser JavaScript. Apply them to the Vercel environment used by the deployment you are testing. A sandbox-configured deployment is for test transactions only and must not collect live customer payments.
+
+Ensure the callback endpoint is publicly reachable over HTTPS and configure or allow it in the Daraja setup if required for your app/environment. Customers must verify a Kenyan mobile number by SMS before ordering; this is the only Barizi-generated SMS. At checkout, customers can opt in to in-app payment and order-status notifications. Accountants and admins receive successful-payment alerts in their in-app Notifications tab. Safaricom controls any STK payment confirmation SMS sent to the payer; Barizi cannot send or redirect Safaricom's provider SMS to an accountant. Wait-up items request 80% upfront and the remaining balance by STK when the assigned rider arrives; ready-only orders charge the full total upfront. The kitchen is notified only after a successful M-Pesa callback is reconciled. Failed and pending STK attempts remain in the accountant/admin M-Pesa ledger. Cancelled paid orders require the accountant to send the refund through the business M-Pesa channel and then record its receipt reference; Barizi does not issue refunds automatically.
 
 ## Create the first administrator
 

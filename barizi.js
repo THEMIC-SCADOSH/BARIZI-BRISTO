@@ -11,7 +11,7 @@ menu:[
 {id:6,n:"Fresh passion juice",t:"ready",p:300,tags:"drink,vitamin c,light",ok:1,range:"10 min"},
 {id:7,n:"Fruit platter",t:"ready",p:550,tags:"fruit,fibre,vitamin,light",ok:1,range:"10 min"},
 {id:8,n:"Kenyan tea flask",t:"ready",p:250,tags:"drink,warm",ok:1,range:"10 min"}],
-orders:[],payments:[],queries:[],alerts:[],
+orders:[],payments:[],notifications:[],queries:[],alerts:[],
 users:[],
 chat:WELCOME_CHAT.slice(),
 offers:["Sunset Buffet Night, Friday 7pm. Order 3+ wait-up dishes, get a free juice.","Pool-side Live Band, Saturday 4pm.","Weekday lunch offer: Samosa box + juice for KES 750."],
@@ -39,7 +39,7 @@ function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLo
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
 function loadState(){
-try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;delete cached.ledger;delete cached.riders;Object.assign(S,cached)}}
+try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;delete cached.ledger;delete cached.riders;delete cached.notifications;Object.assign(S,cached)}}
 catch(error){console.error("Could not load shared Barizi data.",error);toast("Saved system data could not be loaded.")}
 S.customerCarts=S.customerCarts||{};S.customerProfiles=S.customerProfiles||{};S.customerChats=S.customerChats||{};
 S.customerAdvisor=S.customerAdvisor||{};
@@ -47,39 +47,42 @@ const refreshWelcome=chat=>{if(Array.isArray(chat)&&chat[0]&&chat[0].b&&/recomme
 refreshWelcome(S.chat);Object.keys(S.customerChats).forEach(id=>refreshWelcome(S.customerChats[id]));
 S.users=[];S.role=PAGE;S.tab=PAGE_TABS[PAGE]||"menu"}
 function saveState(){
-try{const u=AUTH_USER;if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}const cached={...S};delete cached.users;delete cached.orders;delete cached.menu;localStorage.setItem("barizi-system-state",JSON.stringify(cached))}
+try{const u=AUTH_USER;if(u&&u.role=="customer"){S.customerCarts[u.username]=S.cart;S.customerProfiles[u.username]={phone:S.phone,loc:S.loc};S.customerChats[u.username]=S.chat;S.customerAdvisor[u.username]=S.advisorProfile||{allergies:[],diet:"none",conditions:[],likes:[],dislikes:[],medications:[],budget:null,history:[],feedback:{}}}const cached={...S};delete cached.users;delete cached.orders;delete cached.menu;delete cached.notifications;localStorage.setItem("barizi-system-state",JSON.stringify(cached))}
 catch(error){console.error("Could not save shared Barizi data.",error);toast("Could not save shared data. Enable browser storage to share updates between pages.")}
 }
 loadState();
 function mapMenuRow(row){return{id:Number(row.id),n:row.name,t:row.kind,p:Number(row.price),tags:row.tags||"",ok:row.available?1:0,range:row.time_range||""}}
 function mapOrderRow(row){
-return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_paid)||0,due:Math.max(0,Number(row.total_amount)-Number(row.amount_paid)),status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",assignedRiderId:row.assigned_rider_id||"",refundStatus:row.refund_status||"not_required",refundReference:row.refund_reference||"",createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
+return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_paid)||0,due:Math.max(0,Number(row.total_amount)-Number(row.amount_paid)),status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",assignedRiderId:row.assigned_rider_id||"",refundStatus:row.refund_status||"not_required",refundReference:row.refund_reference||"",inAppNotificationsEnabled:Boolean(row.in_app_notifications_enabled),createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
 }
 async function loadRemoteState(){
 const results=await Promise.all([
 DB.from("menu_items").select("id,name,kind,price,tags,available,time_range").order("id"),
 DB.from("restaurant_settings").select("kitchen_closed").eq("id",true).single(),
-DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false})
+DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,in_app_notifications_enabled,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false}),
+DB.from("barizi_notifications").select("id,order_id,event_key,title,message,created_at,read_at").order("created_at",{ascending:false}).limit(50)
 ]);
 for(const result of results)if(result.error)throw result.error;
 S.menu=results[0].data.map(mapMenuRow);
 S.kitchenClosed=Boolean(results[1].data.kitchen_closed);
 S.orders=results[2].data.map(mapOrderRow);
+S.notifications=results[3].data;
 if(["admin","accountant"].includes(AUTH_USER&&AUTH_USER.role)){
 const {data:payments,error}=await DB.from("barizi_mpesa_payments").select("order_id,stage,amount,phone,status,receipt_number,result_description,created_at,completed_at,orders(order_number)").order("created_at",{ascending:false});
 if(error)throw error;
 S.payments=payments;
 }else S.payments=[];
 }
-async function createRemoteOrder(items,phone,loc,custom){
-const {data:orderId,error}=await DB.rpc("place_barizi_order",{
+async function createRemoteOrder(items,phone,loc,custom,notificationsEnabled){
+const {data:orderId,error}=await DB.rpc("place_barizi_order_with_notifications",{
 p_items:items.map(item=>({item_id:item.id,quantity:1})),
 p_phone:normalizePhone(phone),
 p_delivery_address:loc,
-p_special_request:custom
+p_special_request:custom,
+p_in_app_notifications_enabled:notificationsEnabled
 });
 if(error)throw error;
-const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
+const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,in_app_notifications_enabled,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
 if(readError)throw readError;
 return mapOrderRow(data);
 }
@@ -107,7 +110,6 @@ orderId:order.dbId,
 action,
 ...(extra||{})
 });
-if(result.notificationWarning)toast(result.notificationWarning);
 await loadRemoteState();
 render();
 return result.order;
@@ -150,9 +152,10 @@ const P=s=>Math.round(s);
 function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function toast(m){const d=document.createElement("div");d.textContent=m;$("#toast").append(d);setTimeout(()=>d.remove(),4200)}
 function reportActionError(error){console.error("Barizi action failed.",error);toast(error&&error.message?error.message:"Could not save this change to Supabase.");loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Supabase data after an action failed.",loadError))}
-function nav(user){const n=$("#roles");n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span><button data-a="logout">Sign out</button>`:"";n.onclick=e=>{if(e.target.closest('[data-a="logout"]'))act("logout").catch(reportActionError)}}
+function nav(user){const n=$("#roles"),canOpenNotifications=user&&["customer","accountant","admin"].includes(user.role),unread=S.notifications.filter(notification=>!notification.read_at).length;n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span>${canOpenNotifications?`<button data-a="openNotifications">Notifications${unread?` (${unread})`:""}</button>`:""}<button data-a="logout">Sign out</button>`:"";n.onclick=e=>{const action=e.target.closest("[data-a]");if(!action)return;if(action.dataset.a=="logout"){act("logout").catch(reportActionError);return}if(action.dataset.a=="openNotifications"){S.tab=user.role=="customer"?"track":"notifications";render()}}}
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
 const O=id=>S.orders.find(o=>o.id==id),st={awaiting_payment:"Waiting for STK payment",placed:"Paid; sent to kitchen",preparing:"Being prepared",packed:"Packed; waiting at gate",enroute:"On the way",arrived:"Rider arrived",delivered:"Delivered; confirm receipt",done:"Completed",cancelled:"Cancelled by kitchen"};
+function notificationPanel(notifications,emptyText){return `<section class="card"><h3>In-app notifications</h3>${notifications.length?notifications.map(notification=>`<article class="card" style="margin:8px 0"><div class="row sp"><b>${esc(notification.title)}</b><span class="tag ${notification.read_at?"":"fast"}">${notification.read_at?"Read":"New"}</span></div><p>${esc(notification.message)}</p><p class="mut">${esc(new Date(notification.created_at).toLocaleString())}</p>${notification.read_at?"":`<button data-a="readNotification" data-i="${esc(notification.id)}">Mark read</button>`}</article>`).join(""):`<p class="mut">${esc(emptyText)}</p>`}</section>`}
 function checkFraud(){const f=[];const by={};
 S.orders.filter(o=>o.paymentStatus=="partial"||o.paymentStatus=="received").forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["Review","Large paid order "+o.id+" ("+KES(o.total)+") needs staff review"])});
 Object.entries(by).forEach(([phone,count])=>{if(phone&&count>=4)f.push(["Review","Phone "+phone+" has "+count+" paid orders; verify the activity with the customer"])});
@@ -217,16 +220,17 @@ function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.lengt
 if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Orders are sent to the kitchen only after Safaricom confirms the STK payment. Wait-up dishes require 80% upfront and the remaining 20% by STK at delivery.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
 if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
 return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${c.n} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":c.range}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
-<label>Verified Kenyan mobile number for STK and updates<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
-<p><button type="button" data-a="sendPhoneCode">Send SMS verification code</button></p>
-<label>6-digit SMS code<br><input id="phoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
+<label>Verified Kenyan mobile number for M-Pesa STK and phone verification<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
+<p><button type="button" data-a="sendPhoneCode">Send phone verification code by SMS</button></p>
+<label>6-digit phone verification code<br><input id="phoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
 <p><button type="button" data-a="verifyPhoneCode">Verify phone</button></p>
 <p id="phoneVerificationMessage" role="status" aria-live="polite">${verifiedPhoneNumber===normalizePhone(S.phone)?"Phone verified.":"Verify your phone before placing the order."}</p>
 <p><label>Delivery location<br><input id="loc" value="${esc(S.loc)}" placeholder="Type your location or use GPS" size="30"></label> <button data-a="gps">Use my GPS</button></p>
 <label>Special request (custom meal goes to chef)<br><input id="cus" size="36" placeholder="e.g. no pepper, less salt"></label>
-<p class="mut">The kitchen receives an order only after Safaricom confirms the STK deposit. No cash or card payments are accepted.</p>
+<p><label><input id="inAppNotifications" type="checkbox"> Send me in-app notifications about this order’s payment and status changes.</label></p>
+<p class="mut">Notifications appear in Barizi while you are signed in. Phone verification is the only Barizi SMS; Safaricom may send its own STK payment confirmation SMS. The kitchen receives an order only after Safaricom confirms payment. No cash or card payments are accepted.</p>
 <button class="p" data-a="pay" ${verifiedPhoneNumber===normalizePhone(S.phone)?"":"disabled"}>Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
-if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
+if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+notificationPanel(S.notifications,"No in-app updates yet.")+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
 ${o.status=="awaiting_payment"?`<p>Approve the M-Pesa STK prompt on ${esc(o.phone)}. The kitchen will receive the order after Safaricom confirms payment.</p><button class="p" data-a="initialStk" data-i="${esc(o.id)}">Request STK deposit again</button>`:""}
 ${o.status=="arrived"&&o.due?`<p>Your rider has arrived. Pay the remaining balance using the STK prompt sent by the rider.</p>`:""}
 ${o.refundStatus=="manual_review"?`<p class="alert">Accounts is reviewing the M-Pesa refund. Refunds are not automatic.</p>`:""}
@@ -440,15 +444,17 @@ function vGate(){const l=S.orders.filter(o=>o.status=="packed");return `<h2>Gate
 /* RIDER */
 function vRider(){const user=sessionUser(),jobs=S.orders.filter(o=>o.assignedRiderId==user.id&&["enroute","arrived"].includes(o.status));return `<h2>Rider app · ${esc(user.name)}</h2><p class="mut">Only orders assigned to your authenticated rider account appear here.</p><h3>My deliveries</h3>${jobs.length?jobs.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p>${esc(o.loc||"Customer location")} · ${st[o.status]}</p><p class="mut">STK paid ${KES(o.paid)}${o.due?` · remaining ${KES(o.due)}`:""}</p>${o.status=="enroute"?`<button class="p" data-a="arrive" data-i="${esc(o.id)}">Mark arrival at customer</button>`:""}${o.status=="arrived"&&o.paymentStatus=="partial"?`<button class="p" data-a="balanceStk" data-i="${esc(o.id)}">Request remaining STK payment</button>`:""}${o.status=="arrived"&&o.paymentStatus=="received"?`<button class="p" data-a="deliver" data-i="${esc(o.id)}">Confirm paid handoff</button>`:""}</div>`).join(""):`<p>No deliveries are assigned to your account.</p>`}`}
 /* ACCOUNTANT */
-function vAcc(){const T=tabs([["ledger","Ledger"],["rev","Reversals"],["ai","AI fraud watch"]]);
+function vAcc(){const T=tabs([["ledger","Ledger"],["rev","Reversals"],["notifications","Notifications"],["ai","AI fraud watch"]]);
 if(S.tab=="rev"){const refunds=S.orders.filter(o=>o.refundStatus=="manual_review");return T+(refunds.length?`<p class="mut">Issue the customer refund through your Safaricom business channel first, then record its M-Pesa receipt below. Refunds are not automatic.</p><table><tr><th>Order</th><th>Customer</th><th>Refund review</th><th>Action</th></tr>${refunds.map(o=>`<tr><td>${esc(o.id)}</td><td>${esc(o.customerName)}</td><td>${KES(o.paid)} received</td><td><button class="p" data-a="refundProcessed" data-i="${esc(o.id)}">Record processed refund</button></td></tr>`).join("")}</table>`:`<p>No refunds are awaiting accounts review.</p>`)};
+if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment notifications yet.");
 if(S.tab=="ai"){const f=checkFraud();return T+`<h2>Order activity review</h2><p class="mut">Simple review flags only: large paid orders and repeated verified-phone activity. These are not an automated fraud determination.</p>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):`<p>No activity flags detected.</p>`}`}
 const successful=S.payments.filter(p=>p.status=="succeeded"),total=successful.reduce((sum,p)=>sum+Number(p.amount),0),pending=S.payments.filter(p=>p.status=="pending").length;
 return T+`<div class="row"><div class="card">Confirmed M-Pesa receipts <b>${KES(total)}</b></div><div class="card">Successful transactions <b>${successful.length}</b></div><div class="card">Pending STK requests <b>${pending}</b></div></div>${mpesaPaymentsTable(S.payments)}`}
 /* ADMIN */
 function mpesaPaymentsTable(payments){return payments.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Order</th><th>Stage</th><th>Phone</th><th>Amount</th><th>M-Pesa receipt</th><th>Status</th><th>Provider result</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${p.completed_at?esc(new Date(p.completed_at).toLocaleString()):esc(new Date(p.created_at).toLocaleString())}</td><td>${esc(p.orders&&p.orders.order_number||p.order_id)}</td><td>${esc(p.stage)}</td><td>${esc(p.phone)}</td><td>${KES(p.amount)}</td><td>${esc(p.receipt_number||"-")}</td><td>${esc(p.status)}</td><td>${esc(p.result_description||"-")}</td></tr>`).join("")}</tbody></table></div>`:`<p>No M-Pesa attempts have been recorded.</p>`}
-function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Customer queries"],["ledger","Transaction ledger"]]);
+function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Customer queries"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
 if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments)}`;
+if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment notifications yet.");
 if(S.tab=="users")return T+`<div class="card">
 <h2>Staff accounts</h2>
 <p>Invite staff through Supabase Auth. They set their own passwords; roles are assigned securely by the server.</p>
@@ -481,6 +487,11 @@ if(a=="logout"){
 saveState();const {error}=await DB.auth.signOut();if(error)throw error;
 AUTH_USER=null;location.replace("login.html");return
 }
+if(a=="readNotification"){
+const {error}=await DB.from("barizi_notifications").update({read_at:new Date().toISOString()}).eq("id",i);
+if(error)throw error;
+await loadRemoteState();render();return
+}
 if(user.role=="customer"&&i&&O(i)&&O(i).customerUsername!=user.id){toast("You can only view or update your own orders.");return}
 const o=O(i);
 if(a=="add"){S.cart.push({...S.menu.find(m=>m.id==i)});toast("Added to your order")}
@@ -508,7 +519,7 @@ S.phone=$("#ph").value;S.loc=$("#loc").value;
 if(!S.cart.length){toast("Add at least one menu item first.");return}
 if(verifiedPhoneNumber!==normalizePhone(S.phone)){toast("Verify the phone number by SMS before placing the order.");return}
 if(!S.loc.trim()){toast("Add your delivery location first.");return}
-const order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim());
+const order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked);
 S.cart=[];S.tab="track";saveState();
 try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId:order.dbId,stage:"initial"});

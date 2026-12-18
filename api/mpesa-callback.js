@@ -106,44 +106,6 @@ async function mpesaAccessToken(baseUrl, consumerKey, consumerSecret) {
   return response.access_token;
 }
 
-async function sendSms(phone, message) {
-  const apiKey = process.env.AFRICASTALKING_API_KEY;
-  const username = process.env.AFRICASTALKING_USERNAME;
-  const environment = process.env.AFRICASTALKING_ENVIRONMENT;
-  if (!apiKey || !username || !["sandbox", "production"].includes(environment)) {
-    throw new Error("Africa's Talking server configuration is incomplete.");
-  }
-  const host = environment === "sandbox"
-    ? "https://api.sandbox.africastalking.com"
-    : "https://api.africastalking.com";
-  const form = new URLSearchParams({ username, to: `+${phone}`, message });
-  if (process.env.AFRICASTALKING_SENDER_ID) form.set("from", process.env.AFRICASTALKING_SENDER_ID);
-  const response = await fetch(`${host}/version1/messaging`, {
-    method: "POST",
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      apiKey,
-      Accept: "application/json",
-      "Content-Type": "application/x-www-form-urlencoded"
-    },
-    body: form.toString()
-  });
-  const text = await response.text();
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error("Africa's Talking returned an unreadable response.");
-  }
-  const recipient = data.SMSMessageData &&
-    Array.isArray(data.SMSMessageData.Recipients) &&
-    data.SMSMessageData.Recipients[0];
-  if (!response.ok || !recipient ||
-      !["100", "101"].includes(String(recipient.statusCode))) {
-    throw new Error("Africa's Talking did not accept the payment SMS.");
-  }
-}
-
 module.exports = async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -232,15 +194,6 @@ module.exports = async function handler(request, response) {
       });
 
     if (result.status === "succeeded" && !result.duplicate) {
-      const balance = Number(result.stage === "initial" ? result.order_total : 0);
-      const message = result.stage === "initial"
-        ? `Barizi: KES ${Math.round(Number(result.amount))} received for order ${result.order_number} (M-Pesa ${result.receipt_number}). The kitchen has been notified.`
-        : `Barizi: M-Pesa balance received for order ${result.order_number}. Receipt ${result.receipt_number}.`;
-      try {
-        await sendSms(result.phone, message);
-      } catch (error) {
-        console.error("Payment was confirmed but its SMS could not be sent.", error.message);
-      }
       return respond(response, 200, { ResultCode: 0, ResultDesc: "Payment recorded." });
     }
     return respond(response, 200, { ResultCode: 0, ResultDesc: "Callback processed." });
