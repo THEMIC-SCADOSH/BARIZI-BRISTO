@@ -477,6 +477,67 @@ test("login preserves the missing CAPTCHA message and explains invalid credentia
   assert.equal(challengeResets, 1);
 });
 
+test("admin dashboard remains available when the optional rider list fails", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const riderStart = source.indexOf("async function loadStaffRidersSafely(){");
+  const riderEnd = source.indexOf("\nasync function transitionOrder", riderStart);
+  const initializeStart = source.indexOf("async function initialize(){");
+  const initializeEnd = source.indexOf("\nconst P=s=>", initializeStart);
+  assert.ok(riderStart >= 0 && riderEnd > riderStart, "safe rider loader exists");
+  assert.ok(initializeStart >= 0 && initializeEnd > initializeStart, "dashboard initializer exists");
+
+  let renderCount = 0, errorScreenCount = 0, riderApiCalls = 0;
+  const toastMessages = [];
+  const profileQuery = {
+    select() { return this; },
+    eq() { return this; },
+    maybeSingle: async () => ({
+      data: { display_name: "Administrator", username: "admin" },
+      error: null
+    })
+  };
+  const context = {
+    AUTH_USER: null,
+    DB: {
+      auth: { getUser: async () => ({
+        data: { user: { id: "admin-id", email: "admin@example.test", app_metadata: { barizi_role: "admin" } } },
+        error: null
+      }) },
+      from: () => profileQuery
+    },
+    PAGE: "admin",
+    PAGE_TABS: { admin: "over" },
+    S: { role: "customer", staffRiders: [] },
+    staffRiderLoadErrorShown: false,
+    console: { error() {} },
+    loadRemoteState: async () => {},
+    loadStaffRiders: async () => {
+      riderApiCalls++;
+      throw new Error("Rider-list API temporarily unavailable.");
+    },
+    render() { renderCount++; },
+    restoreCustomerState() {},
+    roleKey: () => "admin",
+    setInterval: () => 1,
+    showDataLoadError() { errorScreenCount++; },
+    toast(message) { toastMessages.push(message); },
+    window: { bariziNavigateWithinSystem() {} },
+    remoteRefreshTimer: null
+  };
+  const definitions = source.slice(riderStart, riderEnd) + "\n" +
+    source.slice(initializeStart, initializeEnd);
+  vm.createContext(context);
+  vm.runInContext(definitions, context);
+
+  await context.initialize();
+
+  assert.equal(riderApiCalls, 1);
+  assert.equal(renderCount, 1);
+  assert.equal(errorScreenCount, 0);
+  assert.equal(context.S.staffRiders.length, 0);
+  assert.match(toastMessages[0], /dashboard is available/i);
+});
+
 test("internal navigation keeps the Barizi session", () => {
   const harness = createSessionGuardHarness(false);
   harness.window.bariziNavigateWithinSystem("chef.html", true);

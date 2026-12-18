@@ -37,6 +37,7 @@ let verifiedPhoneNumber="";
 let phoneTrustToken="";
 let remoteRefreshTimer=null;
 let remoteRefreshErrorShown=false;
+let staffRiderLoadErrorShown=false;
 let checkoutInProgress=false;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
@@ -130,6 +131,17 @@ async function loadStaffRiders(){
 const result=await apiPost("/api/staff-provision",{action:"list-riders"});
 S.staffRiders=result.riders||[];
 }
+async function loadStaffRidersSafely(){
+try{
+await loadStaffRiders();
+staffRiderLoadErrorShown=false;
+}catch(error){
+console.error("Could not load rider accounts; continuing without rider assignment data.",error);
+S.staffRiders=[];
+if(!staffRiderLoadErrorShown)toast("Your dashboard is available, but rider accounts couldn't be loaded. Rider assignment is temporarily unavailable; contact the administrator.");
+staffRiderLoadErrorShown=true;
+}
+}
 async function transitionOrder(order,action,extra){
 const result=await apiPost("/api/order-transition",{
 orderId:order.dbId,
@@ -162,7 +174,7 @@ if(role!==PAGE){window.bariziNavigateWithinSystem(PAGE_TABS[role]?role+".html":"
 S.role=role;
 await loadRemoteState();
 if(role==="customer")restoreCustomerState(user.id);
-if(role==="gate"||role==="admin")await loadStaffRiders();
+if(role==="gate"||role==="admin")await loadStaffRidersSafely();
 render();
 if(!remoteRefreshTimer)remoteRefreshTimer=setInterval(()=>{
 const activeElement=document.activeElement;
@@ -170,7 +182,7 @@ if(document.visibilityState==="hidden"||
    (PAGE==="customer"&&S.tab==="cart")||
    (activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(activeElement.tagName)))return;
 loadRemoteState().then(()=>{
-if(PAGE==="gate"||PAGE==="admin")return loadStaffRiders();
+if(PAGE==="gate"||PAGE==="admin")return loadStaffRidersSafely();
 }).then(()=>{
 remoteRefreshErrorShown=false;
 render();
