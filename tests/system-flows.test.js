@@ -391,6 +391,92 @@ test("concurrent checkout clicks create only one order", async () => {
   assert.equal(context.S.cart.length, 0);
 });
 
+test("login preserves the missing CAPTCHA message and explains invalid credentials", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "login.html"), "utf8");
+  const script = html.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
+  assert.ok(script, "login inline script exists");
+
+  let rendered = false, token = "", signInAttempts = 0, challengeResets = 0;
+  const authMessage = {
+    textContent: "",
+    className: "",
+    hidden: true,
+    setAttribute() {}
+  };
+  const challengeMessage = {};
+  const button = { disabled: false, isConnected: true };
+  const form = {
+    elements: { email: { value: "guest@example.test" }, password: { value: "wrong" } },
+    querySelector: () => button
+  };
+  const signUpForm = { querySelector: () => button, elements: {} };
+  const dialog = { showModal() {}, close() {} };
+  const app = {
+    classList: { contains: () => false, add() {} },
+    set innerHTML(value) { rendered = true; }
+  };
+  const elements = new Map([
+    ["#app", app],
+    ["#signInForm", form],
+    ["#authMessage", authMessage],
+    ["#signInCaptcha", {}],
+    ["#signInCaptchaMessage", challengeMessage],
+    ["#newCustomerDialog", dialog],
+    ["#signUpForm", signUpForm],
+    ["#signUpCaptcha", {}],
+    ["#signUpCaptchaMessage", {}],
+    ["#newCustomer", {}],
+    ["#closeNewCustomer", {}],
+    ["#loginVideo", { addEventListener() {}, play: () => Promise.resolve() }],
+    ["#audioToggle", { setAttribute() {} }],
+    ["#toast", {}]
+  ]);
+  const challenge = {
+    ready: true,
+    getToken: () => token,
+    setError(message) { challengeMessage.textContent = message; },
+    reset() { challengeResets++; }
+  };
+  const db = {
+    auth: {
+      getSession: async () => ({ data: { session: null }, error: null }),
+      signInWithPassword: async () => {
+        signInAttempts++;
+        return { data: null, error: new Error("Invalid login credentials") };
+      }
+    }
+  };
+  const context = {
+    window: {
+      bariziSupabase: db,
+      bariziTurnstile: { mount: async () => challenge },
+      setTimeout: () => 1
+    },
+    document: {
+      querySelector: selector => selector === "#signInForm" && !rendered ? null : elements.get(selector),
+      addEventListener() {}
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { removeItem() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    console: { error() {}, warn() {} }
+  };
+
+  vm.runInNewContext(script[1], context);
+  await new Promise(resolve => setImmediate(resolve));
+  await form.onsubmit({ preventDefault() {}, currentTarget: form });
+  assert.match(challengeMessage.textContent, /security check hasn't completed/i);
+  assert.equal(signInAttempts, 0);
+  assert.equal(challengeResets, 0);
+
+  token = "captcha-token";
+  await form.onsubmit({ preventDefault() {}, currentTarget: form });
+  assert.match(authMessage.textContent, /email or password is incorrect/i);
+  assert.equal(signInAttempts, 1);
+  assert.equal(challengeResets, 1);
+});
+
 test("internal navigation keeps the Barizi session", () => {
   const harness = createSessionGuardHarness(false);
   harness.window.bariziNavigateWithinSystem("chef.html", true);

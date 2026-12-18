@@ -36,6 +36,15 @@ const signUpErrorMessage=error=>{
   if(/network|fetch|timeout/i.test(detail))return"We couldn't reach the service. Check your internet connection and try again.";
   return"We couldn't create your account. Check your details and connection, then try again. If the problem continues, contact the restaurant administrator.";
 };
+const signInErrorMessage=error=>{
+  const detail=String(error&&error.code||"")+" "+String(error&&error.message||"");
+  if(isCaptchaError(error))return"The security check couldn't be verified. Complete a fresh challenge. If it keeps failing, check your connection and allow Cloudflare challenge requests on your network.";
+  if(/invalid login credentials|invalid credentials/i.test(detail))return"Email or password is incorrect. Check both and try again.";
+  if(/email not confirmed|email.*not confirmed/i.test(detail))return"Confirm your email address using the latest confirmation message, then try signing in again.";
+  if(/rate limit|too many requests/i.test(detail))return"Too many sign-in attempts. Wait a few minutes, then try again.";
+  if(/network|fetch|timeout|load failed|name_not_resolved/i.test(detail))return"We couldn't reach the sign-in service. Check your internet connection, then try again.";
+  return"Sign-in couldn't be completed. Check your details and connection; contact the administrator if it continues.";
+};
 try{
   sessionStorage.removeItem("barizi-session");
   const cached=JSON.parse(localStorage.getItem("barizi-system-state")||"null");
@@ -97,29 +106,36 @@ function show(message="",success=false){
     e.preventDefault();
     const form=e.currentTarget,button=form.querySelector('button[type="submit"]');
     button.disabled=true;
-    let challenge;
+    let challenge,captchaAttempted=false,signedInUser=null;
     try{
       challenge=await signInCaptcha;
-      if(!challenge.ready){show("The security check could not load. Refresh the page and try again.");return}
+      if(!challenge.ready){show("The security check couldn't load. Check your connection and allow Cloudflare challenge requests, then refresh and try again.");return}
       const captchaToken=challenge.getToken();
-      if(!captchaToken){challenge.setError("Complete the security check; if it expired, solve the new challenge before signing in.");return}
-      const {data,error}=await db.auth.signInWithPassword(
-        {
-          email:form.elements.email.value.trim(),
-          password:form.elements.password.value,
-          options:{captchaToken}
-        }
-      );
+      if(!captchaToken){challenge.setError("The security check hasn't completed. Check your connection and allow Cloudflare challenge requests, then complete a fresh check.");return}
+      captchaAttempted=true;
+      const {data,error}=await db.auth.signInWithPassword({
+        email:form.elements.email.value.trim(),
+        password:form.elements.password.value,
+        options:{captchaToken}
+      });
       if(error)throw error;
-      await go(data.user);
+      if(!data||!data.user)throw new Error("The sign-in response did not include an authenticated account.");
+      signedInUser=data.user;
     }catch(error){
       console.error("Sign-in failed.",error);
       const captchaFailed=isCaptchaError(error);
       if(captchaFailed&&challenge)challenge.setError("CAPTCHA verification failed or expired. Complete a new challenge and try again.");
-      show(captchaFailed?"CAPTCHA verification failed. Complete a new security check and try again.":"Sign-in failed. Check your email and password, and confirm your email address.");
+      show(signInErrorMessage(error));
     }finally{
-      if(challenge)challenge.reset();
+      if(challenge&&captchaAttempted)challenge.reset();
       if(button.isConnected)button.disabled=false;
+    }
+    if(!signedInUser)return;
+    try{
+      await go(signedInUser);
+    }catch(error){
+      console.error("Sign-in succeeded, but Barizi could not open the account.",error);
+      show("Your sign-in succeeded, but Barizi couldn't finish opening your account. Refresh the page and try again; contact the administrator if it continues.");
     }
   };
 
