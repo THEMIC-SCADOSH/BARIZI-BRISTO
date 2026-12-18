@@ -95,8 +95,11 @@ function show(message="",success=false){
       const captchaToken=challenge.getToken();
       if(!captchaToken){challenge.setError("Complete the security check; if it expired, solve the new challenge before signing in.");return}
       const {data,error}=await db.auth.signInWithPassword(
-        {email:form.elements.email.value.trim(),password:form.elements.password.value},
-        {captchaToken}
+        {
+          email:form.elements.email.value.trim(),
+          password:form.elements.password.value,
+          options:{captchaToken}
+        }
       );
       if(error)throw error;
       await go(data.user);
