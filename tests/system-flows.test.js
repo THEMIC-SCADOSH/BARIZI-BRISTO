@@ -6,6 +6,9 @@ const test = require("node:test");
 const vm = require("node:vm");
 const verifyPhone = require("../api/phone-verification");
 const startMpesa = require("../api/mpesa");
+const mpesaCallback = require("../api/mpesa-callback");
+const provisionStaff = require("../api/staff-provision");
+const transitionOrder = require("../api/order-transition");
 
 function jsonResponse(status, payload) {
   return {
@@ -180,6 +183,214 @@ test("an invalid phone code does not issue browser trust", async () => {
   });
 });
 
+test("phone OTP database outages are not misreported as rate limits", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    BARIZI_OTP_HMAC_SECRET: "test-hmac-secret"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        app_metadata: { barizi_role: "customer" }
+      });
+    }
+    if (url.endsWith("/rpc/barizi_request_phone_otp")) {
+      return jsonResponse(404, {
+        code: "PGRST202",
+        message: "Could not find function public.barizi_request_phone_otp."
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(verifyPhone, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: { action: "send-code", phone: "0712 345 678" }
+    });
+
+    assert.equal(response.statusCode, 500);
+    assert.match(response.payload.error, /couldn't complete phone verification/i);
+    assert.doesNotMatch(response.payload.error, /PGRST|function public/i);
+  });
+});
+
+test("phone OTP cooldown is returned as a rate limit", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    BARIZI_OTP_HMAC_SECRET: "test-hmac-secret"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        app_metadata: { barizi_role: "customer" }
+      });
+    }
+    if (url.endsWith("/rpc/barizi_request_phone_otp")) {
+      return jsonResponse(400, {
+        code: "P0001",
+        message: "Wait one minute before requesting another code."
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(verifyPhone, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: { action: "send-code", phone: "0712 345 678" }
+    });
+
+    assert.equal(response.statusCode, 429);
+    assert.match(response.payload.error, /Wait one minute/);
+  });
+});
+
+test("missing order-transition RPCs return a safe server error", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, { id: "staff-id" });
+    }
+    if (url.endsWith("/rpc/barizi_transition_order")) {
+      return jsonResponse(404, {
+        code: "PGRST202",
+        message: "Could not find function public.barizi_transition_order."
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(transitionOrder, {
+      method: "POST",
+      headers: { authorization: "Bearer staff-token" },
+      body: {
+        action: "start_preparing",
+        orderId: "00000000-0000-4000-8000-000000000002"
+      }
+    });
+
+    assert.equal(response.statusCode, 500);
+    assert.match(response.payload.error, /order could not be updated/i);
+    assert.doesNotMatch(response.payload.error, /PGRST|function public/i);
+  });
+});
+
+test("staff invitation conflicts return actionable text without exposing Auth details", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        email: "admin@example.test",
+        email_confirmed_at: "2026-01-01T00:00:00Z",
+        app_metadata: { barizi_role: "admin" }
+      });
+    }
+    if (url.includes("/auth/v1/invite?redirect_to=")) {
+      return jsonResponse(422, {
+        code: "user_already_exists",
+        message: "User already registered"
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(provisionStaff, {
+      method: "POST",
+      headers: { authorization: "Bearer admin-token" },
+      body: { action: "invite", email: "staff@example.test", name: "Staff Member", role: "chef" }
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.match(response.payload.error, /already has an account/i);
+    assert.doesNotMatch(response.payload.error, /user_already_exists|Supabase/i);
+  });
+});
+
+test("order creation returns the committed order ID without a fallible follow-up read", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("async function createRemoteOrder(");
+  const end = source.indexOf("\nasync function apiPost(", start);
+  assert.ok(start >= 0 && end > start, "createRemoteOrder function exists");
+
+  const calls = [];
+  const context = {
+    DB: {
+      rpc: async (name, parameters) => {
+        calls.push({ name, parameters });
+        return { data: "00000000-0000-4000-8000-000000000002", error: null };
+      },
+      from() {
+        throw new Error("Order creation must not depend on a follow-up read.");
+      }
+    },
+    normalizePhone: value => value
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const orderId = await vm.runInContext(
+    'createRemoteOrder([{id: 1}], "254712345678", "Reception", "", true, "device-token")',
+    context
+  );
+
+  assert.equal(orderId, "00000000-0000-4000-8000-000000000002");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "place_barizi_order_with_notifications");
+  assert.equal(calls[0].parameters.p_trusted_device_token, "device-token");
+});
+
+test("concurrent checkout clicks create only one order", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("async function act(a,i,el){");
+  const end = source.indexOf('\ndocument.addEventListener("change"', start);
+  assert.ok(start >= 0 && end > start, "order action handler exists");
+
+  let releaseOrder, createCalls = 0;
+  const button = { disabled: false, isConnected: true };
+  const elements = new Map([
+    ["#ph", { value: "0712345678" }],
+    ["#loc", { value: "Reception" }],
+    ["#cus", { value: "" }],
+    ["#inAppNotifications", { checked: true }]
+  ]);
+  const context = {
+    S: { cart: [{ id: 1 }], phone: "", loc: "", tab: "cart" },
+    window: {},
+    checkoutInProgress: false,
+    sessionUser: () => ({ id: "customer-id", role: "customer" }),
+    O: () => undefined,
+    $: selector => elements.get(selector),
+    normalizePhone: () => "254712345678",
+    verifiedPhoneNumber: "254712345678",
+    phoneTrustToken: "device-token",
+    createRemoteOrder: () => {
+      createCalls++;
+      return new Promise(resolve => { releaseOrder = resolve; });
+    },
+    apiPost: async () => ({ message: "STK prompt sent." }),
+    loadRemoteState: async () => {},
+    render() {},
+    saveState() {},
+    toast() {},
+    console
+  };
+  vm.createContext(context);
+  vm.runInContext(`let checkoutInProgress = false;\n${source.slice(start, end)}`, context);
+
+  const firstCheckout = context.act("pay", null, button);
+  const secondCheckout = context.act("pay", null, button);
+  assert.equal(createCalls, 1);
+  assert.equal(button.disabled, true);
+
+  releaseOrder("00000000-0000-4000-8000-000000000002");
+  await Promise.all([firstCheckout, secondCheckout]);
+
+  assert.equal(createCalls, 1);
+  assert.equal(button.disabled, false);
+  assert.equal(context.S.cart.length, 0);
+});
+
 test("internal navigation keeps the Barizi session", () => {
   const harness = createSessionGuardHarness(false);
   harness.window.bariziNavigateWithinSystem("chef.html", true);
@@ -211,6 +422,20 @@ test("navigating to a same-origin page outside Barizi signs out", () => {
   assert.equal(harness.sessionStorage.getItem("barizi-session-exit"), "1");
 });
 
+test("the legacy customer page is treated as an internal Barizi destination", () => {
+  const harness = createSessionGuardHarness(false);
+  const destination = new URL(
+    "Barizi Bristo – Resort Delivery System.html",
+    harness.window.location.href
+  );
+  harness.navigationListeners.get("navigate")({
+    destination: { url: destination.href }
+  });
+
+  assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), "saved-session");
+  assert.deepEqual(harness.signOutScopes, []);
+});
+
 test("only external navigation in the current tab signs out", () => {
   const harness = createSessionGuardHarness(false);
   const click = harness.documentListeners.get("click");
@@ -235,6 +460,163 @@ test("only external navigation in the current tab signs out", () => {
 
   click(externalLink(""));
   assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
+});
+
+test("staff invitation retry saves a changed password and recovers an already activated role", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "staff-accept.html"), "utf8");
+  const script = html.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
+  assert.ok(script, "staff acceptance inline script exists");
+
+  const pendingUser = {
+    email: "staff@example.test",
+    email_confirmed_at: "2026-01-01T00:00:00Z",
+    app_metadata: { barizi_pending_role: "chef" }
+  };
+  const activeUser = {
+    ...pendingUser,
+    app_metadata: { barizi_role: "chef" }
+  };
+  const passwords = [];
+  const destinations = [];
+  let submitHandler, acceptRequests = 0, signInCount = 0, refreshCount = 0;
+  const button = { disabled: false };
+  const form = {
+    hidden: true,
+    querySelector: () => button,
+    addEventListener(name, handler) {
+      if (name === "submit") submitHandler = handler;
+    }
+  };
+  const message = { textContent: "", className: "" };
+  const password = { value: "" }, confirmation = { value: "" };
+  const challenge = {
+    ready: true,
+    getToken: () => "captcha-token",
+    reset() {},
+    setError() {}
+  };
+  const elements = new Map([
+    ["#acceptForm", form],
+    ["#acceptMessage", message],
+    ["#staffAcceptCaptchaMessage", {}],
+    ["#staffAcceptCaptcha", {}],
+    ["#staffPassword", password],
+    ["#staffPasswordConfirm", confirmation]
+  ]);
+  const db = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: pendingUser } },
+        error: null
+      }),
+      updateUser: async ({ password: value }) => {
+        passwords.push(value);
+        return { error: null };
+      },
+      signInWithPassword: async () => {
+        signInCount++;
+        const user = signInCount === 1 ? pendingUser : activeUser;
+        return { data: { user, session: { user, access_token: "staff-token" } }, error: null };
+      },
+      refreshSession: async () => {
+        refreshCount++;
+        return { data: null, error: new Error("temporary refresh failure") };
+      }
+    }
+  };
+  const context = {
+    window: {
+      bariziSupabase: db,
+      bariziTurnstile: { mount: async () => challenge },
+      bariziNavigateWithinSystem: (...args) => destinations.push(args)
+    },
+    document: { querySelector: selector => elements.get(selector) },
+    fetch: async () => {
+      acceptRequests++;
+      return { ok: true, json: async () => ({}) };
+    },
+    console: { error() {} }
+  };
+
+  vm.runInNewContext(script[1], context);
+  await new Promise(resolve => setImmediate(resolve));
+
+  password.value = confirmation.value = "FirstPassword!123";
+  await submitHandler({ preventDefault() {} });
+  assert.match(message.textContent, /couldn't finish accepting/i);
+  assert.equal(acceptRequests, 1);
+
+  password.value = confirmation.value = "ChangedPassword!456";
+  await submitHandler({ preventDefault() {} });
+
+  assert.deepEqual(passwords, ["FirstPassword!123", "ChangedPassword!456"]);
+  assert.equal(acceptRequests, 1);
+  assert.equal(refreshCount, 1);
+  assert.deepEqual(destinations, [["chef.html", true]]);
+});
+
+test("initial administrator setup retry recovers after role assignment succeeds", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "staff-setup.html"), "utf8");
+  const script = html.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
+  assert.ok(script, "administrator setup inline script exists");
+
+  const buttonHandlers = new Map(), retryHandlers = new Map(), destinations = [];
+  const button = {
+    disabled: true,
+    addEventListener(name, handler) { buttonHandlers.set(name, handler); }
+  };
+  const retryButton = {
+    disabled: false,
+    hidden: false,
+    addEventListener(name, handler) { retryHandlers.set(name, handler); }
+  };
+  const message = { textContent: "" };
+  const app = { classList: { add() {} } };
+  const elements = new Map([
+    ["#bootstrapAdmin", button],
+    ["#retrySetup", retryButton],
+    ["#setupMessage", message],
+    ["#app", app]
+  ]);
+  let refreshCount = 0, setupRequests = 0;
+  const session = role => ({
+    access_token: "admin-token",
+    user: { app_metadata: { barizi_role: role } }
+  });
+  const context = {
+    window: {
+      bariziSupabase: {
+        auth: {
+          getSession: async () => ({ data: { session: session("customer") }, error: null }),
+          refreshSession: async () => {
+            refreshCount++;
+            if (refreshCount === 1) return { data: { session: session("customer") }, error: null };
+            if (refreshCount === 2) return { data: null, error: new Error("temporary refresh failure") };
+            return { data: { session: session("admin") }, error: null };
+          }
+        }
+      },
+      bariziNavigateWithinSystem: (...args) => destinations.push(args)
+    },
+    document: { querySelector: selector => elements.get(selector) },
+    fetch: async () => {
+      setupRequests++;
+      return { ok: true, json: async () => ({ message: "Initial administrator role assigned." }) };
+    },
+    console: { error() {} }
+  };
+
+  vm.runInNewContext(script[1], context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button.disabled, false);
+
+  await buttonHandlers.get("click")();
+  assert.match(message.textContent, /couldn't finish setup/i);
+  assert.equal(setupRequests, 1);
+
+  await buttonHandlers.get("click")();
+  assert.equal(setupRequests, 1);
+  assert.deepEqual(destinations, [["admin.html", true]]);
 });
 
 test("closing the page clears the local session", () => {
@@ -302,6 +684,131 @@ test("duplicate pending STK attempts return a conflict response", async () => {
 
     assert.equal(response.statusCode, 409);
     assert.match(response.payload.error, /already pending/i);
+  });
+});
+
+test("STK start creates an attempt and attaches the accepted Daraja request", async () => {
+  const stkPayloads = [], attachedRequests = [];
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async (url, options = {}) => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        app_metadata: { barizi_role: "customer" }
+      });
+    }
+    if (url.endsWith("/rpc/barizi_create_mpesa_attempt")) {
+      return jsonResponse(200, [{
+        payment_id: "00000000-0000-4000-8000-000000000003",
+        payment_amount: 960,
+        payment_phone: "254712345678",
+        account_reference: "BB1001"
+      }]);
+    }
+    if (url.includes("/oauth/v1/generate")) return jsonResponse(200, { access_token: "daraja-token" });
+    if (url.endsWith("/mpesa/stkpush/v1/processrequest")) {
+      stkPayloads.push(JSON.parse(options.body));
+      return jsonResponse(200, {
+        ResponseCode: "0",
+        CheckoutRequestID: "ws_CO_123",
+        MerchantRequestID: "merchant-123"
+      });
+    }
+    if (url.endsWith("/rpc/barizi_attach_mpesa_request")) {
+      attachedRequests.push(JSON.parse(options.body));
+      return jsonResponse(200, null);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(startMpesa, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: {
+        action: "start",
+        stage: "initial",
+        orderId: "00000000-0000-4000-8000-000000000002"
+      }
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(stkPayloads.length, 1);
+    assert.equal(stkPayloads[0].Amount, 960);
+    assert.equal(stkPayloads[0].PhoneNumber, "254712345678");
+    assert.equal(new URL(stkPayloads[0].CallBackURL).searchParams.get("token"), "test-callback-token");
+    assert.deepEqual(attachedRequests, [{
+      p_payment_id: "00000000-0000-4000-8000-000000000003",
+      p_checkout_request_id: "ws_CO_123",
+      p_merchant_request_id: "merchant-123"
+    }]);
+  });
+});
+
+test("successful Daraja callbacks are queried and reconciled with Supabase", async () => {
+  let recordedPayment;
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async (url, options = {}) => {
+    if (url.includes("/oauth/v1/generate")) return jsonResponse(200, { access_token: "daraja-token" });
+    if (url.endsWith("/mpesa/stkpushquery/v1/query")) {
+      return jsonResponse(200, {
+        CheckoutRequestID: "ws_CO_123",
+        ResponseCode: "0",
+        ResultCode: "0"
+      });
+    }
+    if (url.endsWith("/rpc/barizi_finish_mpesa_payment")) {
+      recordedPayment = JSON.parse(options.body);
+      return jsonResponse(200, { status: "succeeded", duplicate: false });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(mpesaCallback, {
+      method: "POST",
+      query: { token: "test-callback-token" },
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: "ws_CO_123",
+            ResultCode: 0,
+            ResultDesc: "The service request is processed successfully.",
+            CallbackMetadata: {
+              Item: [
+                { Name: "Amount", Value: 960 },
+                { Name: "MpesaReceiptNumber", Value: "QAB1234567" },
+                { Name: "PhoneNumber", Value: 254712345678 }
+              ]
+            }
+          }
+        }
+      }
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.payload.ResultCode, 0);
+    assert.deepEqual(recordedPayment, {
+      p_checkout_request_id: "ws_CO_123",
+      p_result_code: "0",
+      p_result_description: "The service request is processed successfully.",
+      p_amount: 960,
+      p_phone: "254712345678",
+      p_receipt_number: "QAB1234567"
+    });
   });
 });
 

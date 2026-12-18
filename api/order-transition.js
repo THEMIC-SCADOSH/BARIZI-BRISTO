@@ -42,6 +42,7 @@ async function supabaseRequest(url, serviceRoleKey, options) {
   if (!response.ok) {
     const error = new Error(data.message || data.msg || data.hint || "Supabase request failed.");
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;
@@ -99,11 +100,14 @@ module.exports = async function handler(request, response) {
     });
   } catch (error) {
     console.error("Barizi order transition failed.", error);
-    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
-    return respond(response, status, {
-      error: status === 500
-        ? "The order could not be updated. Check the server logs and Supabase configuration."
-        : error.message
+    if (error.status === 401) {
+      return respond(response, 401, { error: "Your sign-in may have expired. Sign in again." });
+    }
+    if (error.status === 400 && error.code === "P0001") {
+      return respond(response, 400, { error: error.message });
+    }
+    return respond(response, 500, {
+      error: "The order could not be updated. Check your connection and try again. If it continues, contact the restaurant administrator."
     });
   }
 };

@@ -40,10 +40,21 @@ const db=window.bariziSupabase;
 const form=document.querySelector("#acceptForm");
 const message=document.querySelector("#acceptMessage");
 const button=form.querySelector('button[type="submit"]');
-let invitedUser=null,passwordSaved=false,challengePromise;
+let invitedUser=null,challengePromise;
 const captchaMessage=document.querySelector("#staffAcceptCaptchaMessage");
 const isCaptchaError=error=>/captcha|turnstile|challenge/i.test(String(error&&error.code||"")+" "+String(error&&error.message||""));
 const rolePages={admin:"admin.html",chef:"chef.html",gate:"gate.html",rider:"rider.html",accountant:"accountant.html"};
+const getActiveStaffPage=user=>{
+  const metadata=user&&user.app_metadata;
+  const role=metadata&&metadata.barizi_role;
+  return metadata&&!metadata.barizi_pending_role&&Object.prototype.hasOwnProperty.call(rolePages,role)?rolePages[role]:"";
+};
+const invitationErrorMessage=error=>{
+  const detail=String(error&&error.message||"");
+  if(/expired|invalid.*invite|no pending.*invitation/i.test(detail))return"This invitation may have expired or already been used. Ask the administrator to send a new invitation.";
+  if(/password.*(weak|short|at least)|weak password/i.test(detail))return"Choose a stronger password with at least 8 characters.";
+  return"We couldn't finish accepting the invitation. Check your connection and try again. If you already set your password, reopen the invitation and sign in; contact the administrator if it continues.";
+};
 
 async function initialize(){
   const {data,error}=await db.auth.getSession();
@@ -84,11 +95,8 @@ form.addEventListener("submit",async event=>{
       return;
     }
 
-    if(!passwordSaved){
-      const {error}=await db.auth.updateUser({password});
-      if(error)throw error;
-      passwordSaved=true;
-    }
+    const {error:passwordError}=await db.auth.updateUser({password});
+    if(passwordError)throw passwordError;
     const {data:signInData,error:signInError}=await db.auth.signInWithPassword({
       email:invitedUser.email,
       password,
@@ -96,6 +104,11 @@ form.addEventListener("submit",async event=>{
     });
     if(signInError)throw signInError;
     if(!signInData.session)throw new Error("Password sign-in did not create an authenticated session. Try again.");
+    const activePage=getActiveStaffPage(signInData.user||signInData.session.user);
+    if(activePage){
+      window.bariziNavigateWithinSystem(activePage,true);
+      return;
+    }
 
     const response=await fetch("/api/staff-provision",{
       method:"POST",
@@ -110,16 +123,17 @@ form.addEventListener("submit",async event=>{
 
     const {data:refreshData,error:refreshError}=await db.auth.refreshSession();
     if(refreshError)throw refreshError;
-    const role=refreshData.session&&refreshData.session.user.app_metadata.barizi_role;
-    if(!rolePages[role])throw new Error("The role was activated, but this account has no staff dashboard.");
-    window.bariziNavigateWithinSystem(rolePages[role],true);
+    const refreshedUser=refreshData.session&&refreshData.session.user;
+    const refreshedPage=getActiveStaffPage(refreshedUser);
+    if(!refreshedPage)throw new Error("The role was activated, but this account has no staff dashboard.");
+    window.bariziNavigateWithinSystem(refreshedPage,true);
   }catch(error){
     console.error("Could not accept the Barizi staff invitation.",error);
     if(isCaptchaError(error)&&challenge){
       challenge.setError("CAPTCHA verification failed or expired. Complete a new security check.");
     }
     message.className="alert";
-    message.textContent=error.message||"Could not accept the invitation. Please try again.";
+    message.textContent=isCaptchaError(error)?"CAPTCHA verification failed. Complete a new security check and try again.":invitationErrorMessage(error);
   }finally{
     if(challenge)challenge.reset();
     button.disabled=false;
@@ -129,7 +143,7 @@ form.addEventListener("submit",async event=>{
 initialize().catch(error=>{
   console.error("Staff invitation could not be verified.",error);
   message.className="alert";
-  message.textContent=error.message||"Could not verify this invitation.";
+  message.textContent="We couldn't verify this invitation. Check your connection and open the newest invitation link. If it still fails, ask the administrator to resend the invitation.";
 });
 </script>
 </body>

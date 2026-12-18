@@ -250,11 +250,17 @@ module.exports = async function handler(request, response) {
         error: "Safaricom accepted the STK request, but Barizi could not save its callback details. Do not retry yet; ask the restaurant to verify the payment."
       });
     }
-    const status = error.status >= 400 && error.status < 500 ? error.status : 502;
+    const status = error.status === 401
+      ? 401
+      : error.status === 400 && error.code === "P0001"
+        ? 400
+        : 502;
     return respond(response, status, {
-      error: status === 400 || status === 403
-        ? error.message
-        : "Safaricom could not start the STK request. The order remains unpaid; retry or contact the restaurant."
+      error: status === 401
+        ? "Your sign-in may have expired. Sign in again."
+        : status === 400
+          ? error.message
+          : "Safaricom could not start the STK request. The order remains unpaid; retry or contact the restaurant."
     });
   }
 };

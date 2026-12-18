@@ -253,9 +253,15 @@ module.exports = async function handler(request, response) {
     });
   } catch (error) {
     console.error("Barizi staff provisioning failed.", error);
-    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
-    return sendError(response, status, status === 500
-      ? "Staff provisioning failed. Check the server logs and Supabase configuration."
-      : error.message);
+    if (error.status === 401) {
+      return sendError(response, 401, "Your sign-in may have expired. Sign in again.");
+    }
+    if (error.status === 429) {
+      return sendError(response, 429, "Too many account requests. Wait a few minutes, then try again.");
+    }
+    if (/already registered|already exists|email.*in use/i.test(error.message || "")) {
+      return sendError(response, 409, "That email already has an account. Ask the staff member to sign in or contact the administrator.");
+    }
+    return sendError(response, 500, "Staff management couldn't be completed. Check your connection and contact the administrator if it continues.");
   }
 };

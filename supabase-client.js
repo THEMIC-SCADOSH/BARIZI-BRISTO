@@ -7,6 +7,7 @@
     "/index.html",
     "/login.html",
     "/customer.html",
+    "/barizi%20bristo%20%e2%80%93%20resort%20delivery%20system.html",
     "/chef.html",
     "/gate.html",
     "/rider.html",

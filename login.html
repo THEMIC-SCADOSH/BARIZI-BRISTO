@@ -24,7 +24,7 @@
 const $=s=>document.querySelector(s),db=window.bariziSupabase;
 const PAGES={customer:"customer.html",chef:"chef.html",gate:"gate.html",rider:"rider.html",accountant:"accountant.html",admin:"admin.html"};
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const roleFor=user=>{const role=String(user.app_metadata&&user.app_metadata.barizi_role||"customer").toLowerCase();return PAGES[role]?role:"customer"};
+const roleFor=user=>{const role=String(user.app_metadata&&user.app_metadata.barizi_role||"customer").toLowerCase();return Object.prototype.hasOwnProperty.call(PAGES,role)?role:"customer"};
 let signInCaptcha,signUpCaptcha;
 const isCaptchaError=error=>/captcha|turnstile|challenge/i.test(String(error&&error.code||"")+" "+String(error&&error.message||""));
 const signUpErrorMessage=error=>{

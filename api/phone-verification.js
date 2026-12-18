@@ -47,6 +47,7 @@ async function supabaseRequest(url, apiKey, options) {
   if (!result.ok) {
     const error = new Error(data.message || data.msg || data.hint || "Supabase request failed.");
     error.status = result.status;
+    error.code = data.code;
     throw error;
   }
   return data;
@@ -147,7 +148,8 @@ module.exports = async function handler(request, response) {
           p_code_hash: codeHash
         });
       } catch (error) {
-        if (error.status >= 400 && error.status < 500) {
+        if (error.code === "P0001" &&
+            /^(Wait one minute|The code request limit)/.test(error.message)) {
           return respond(response, 429, { error: error.message });
         }
         throw error;
@@ -187,11 +189,11 @@ module.exports = async function handler(request, response) {
     });
   } catch (error) {
     console.error("Barizi phone verification failed.", error);
-    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+    const status = error.status === 401 ? 401 : 500;
     return respond(response, status, {
-      error: status === 500
-        ? "Phone verification failed. Check the server configuration and logs."
-        : error.message
+      error: status === 401
+        ? "Your sign-in may have expired. Sign in again."
+        : "We couldn't complete phone verification. Check your connection and try again. If it continues, contact the restaurant administrator."
     });
   }
 };

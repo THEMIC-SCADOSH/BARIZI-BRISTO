@@ -37,6 +37,7 @@ let verifiedPhoneNumber="";
 let phoneTrustToken="";
 let remoteRefreshTimer=null;
 let remoteRefreshErrorShown=false;
+let checkoutInProgress=false;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
@@ -109,9 +110,7 @@ p_in_app_notifications_enabled:notificationsEnabled,
 p_trusted_device_token:trustedDeviceToken
 });
 if(error)throw error;
-const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,in_app_notifications_enabled,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
-if(readError)throw readError;
-return mapOrderRow(data);
+return orderId;
 }
 async function apiPost(path,payload){
 const {data,error}=await DB.auth.getSession();
@@ -267,7 +266,7 @@ if(!response.ok)throw new Error(result.error||"Could not send the staff invitati
 message.textContent=result.message;inviteForm.reset();
 }catch(error){
 console.error("Could not invite Barizi staff member.",error);
-message.textContent=error.message||"Could not send the staff invitation.";
+message.textContent="We couldn't send the invitation. Check the email and your connection, then try again. If it continues, contact the administrator.";
 }finally{button.disabled=false}
 };
 const resetForm=$("#resetAuthForm");
@@ -289,7 +288,8 @@ if(!response.ok)throw new Error(result.error||"Could not reset Auth accounts.");
 message.textContent=result.message;resetForm.reset();
 }catch(error){
 console.error("Could not remove other Barizi Auth accounts.",error);
-message.textContent=error.message||"Could not reset Auth accounts.";
+const partialDeletion=String(error&&error.message||"").match(/^Deleted \d+ other Auth account\(s\), but another account could not be removed\./);
+message.textContent=partialDeletion?error.message:"We couldn't complete the account reset. Check the current account list before retrying, and contact the owner administrator if the problem continues.";
 }finally{button.disabled=false}
 };
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
@@ -597,30 +597,35 @@ syncPhoneVerificationUI();
 toast(saved?result.message:"Phone verified for this session. Browser storage is unavailable, so you may need another SMS code next time.");return
 }
 if(a=="pay"){
+if(checkoutInProgress)return;
 S.phone=$("#ph").value;S.loc=$("#loc").value;
 if(!S.cart.length){toast("Add at least one menu item first.");return}
 if(verifiedPhoneNumber!==normalizePhone(S.phone)||!phoneTrustToken){toast("Verify the phone number by SMS before placing the order.");return}
 if(!S.loc.trim()){toast("Add your delivery location first.");return}
-let order;
+checkoutInProgress=true;
+if(el)el.disabled=true;
 try{
-order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked,phoneTrustToken);
+const orderId=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked,phoneTrustToken);
+S.cart=[];S.tab="track";saveState();
+try{
+const result=await apiPost("/api/mpesa",{action:"start",orderId,stage:"initial"});
+toast(result.message||"Approve the STK prompt on your phone.");
 }catch(error){
-if(/Verify this phone number by SMS/.test(error.message||"")){
+console.error("The order was saved but the STK prompt could not be started.",error);
+toast("Your order was saved, but we couldn't start the M-Pesa payment. Check your connection, then try STK again from Orders & tracking. If a prompt arrives later, don't start another request.");
+}
+await loadRemoteState();render();return
+}catch(error){
+if(/Verify this phone number by SMS/.test(error&&error.message||"")){
 clearPhoneTrustToken(user.id,verifiedPhoneNumber);
 phoneTrustToken="";verifiedPhoneNumber="";
 render();toast("This browser's saved phone verification is no longer valid. Verify again by SMS.");return
 }
 throw error
+}finally{
+checkoutInProgress=false;
+if(el&&el.isConnected)el.disabled=false;
 }
-S.cart=[];S.tab="track";saveState();
-try{
-const result=await apiPost("/api/mpesa",{action:"start",orderId:order.dbId,stage:"initial"});
-toast(result.message||"Approve the STK prompt on your phone.");
-}catch(error){
-console.error("The order was saved but the STK prompt could not be started.",error);
-toast("Order "+order.id+" was saved, but we couldn't start the M-Pesa payment. Check your connection, then try STK again from Orders & tracking. If a prompt arrives later, don't start another request.");
-}
-await loadRemoteState();render();return
 }
 if(["initialStk","balanceStk"].includes(a)&&o){
 const stage=a=="initialStk"?"initial":"balance";
