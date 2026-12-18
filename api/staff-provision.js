@@ -181,9 +181,25 @@ module.exports = async function handler(request, response) {
         }
       }
       return response.status(200).json({
-        message: `Removed ${deleted} other Auth account(s). Business records, menu, and settings were not changed.`,
+        message: `Removed ${deleted} other Auth account(s) and their profiles. Order history, menu, and settings were retained.`,
         deleted
       });
+    }
+
+    if (body.action === "list-riders") {
+      const role = user.app_metadata && user.app_metadata.barizi_role;
+      if (!["admin", "gate"].includes(role)) {
+        return sendError(response, 403, "Only gate staff or an administrator can view rider accounts.");
+      }
+      const users = await listAuthUsers(serviceRoleKey, supabaseUrl);
+      const riders = users
+        .filter(account => account.app_metadata && account.app_metadata.barizi_role === "rider")
+        .map(account => ({
+          id: account.id,
+          email: account.email,
+          name: account.user_metadata && account.user_metadata.display_name || account.email
+        }));
+      return response.status(200).json({ riders });
     }
 
     if (body.action !== "invite") {
@@ -196,6 +212,10 @@ module.exports = async function handler(request, response) {
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return sendError(response, 400, "Enter a valid staff email address.");
     }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (name.length < 2 || name.length > 80) {
+      return sendError(response, 400, "Enter the staff member's name.");
+    }
     if (!user.app_metadata || user.app_metadata.barizi_role !== "admin") {
       return sendError(response, 403, "Only an administrator can invite staff.");
     }
@@ -205,7 +225,7 @@ module.exports = async function handler(request, response) {
     const invitation = await supabaseRequest(`invite?redirect_to=${encodeURIComponent(staffRedirectUrl)}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceRoleKey}` },
-      body: JSON.stringify({ email })
+      body: JSON.stringify({ email, data: { display_name: name } })
     }, serviceRoleKey, supabaseUrl);
     const invitedUser = invitation.user || invitation;
     if (!invitedUser.id) throw new Error("Supabase did not return the invited user's ID.");

@@ -1,6 +1,6 @@
-const $=s=>document.querySelector(s),KES=n=>"KES "+Math.round(n).toLocaleString(),COMM=150;
+const $=s=>document.querySelector(s),KES=n=>"KES "+Math.round(n).toLocaleString();
 const WELCOME_CHAT=[{b:1,t:"Hello! I’m your meal advisor. Tell me what you like and your budget, or ask about a dish’s preparation time. I can note allergy information in this browser profile, but the chef must confirm ingredients and cross-contact."}];
-const S={role:"customer",tab:"menu",cart:[],kitchenClosed:false,nid:1001,
+const S={role:"customer",tab:"menu",cart:[],kitchenClosed:false,nid:1001,staffRiders:[],
 phone:"0712 345 678",loc:"",
 menu:[
 {id:1,n:"Grilled tilapia & ugali",t:"wait",p:1200,tags:"protein,fish,low-fat",ok:1,range:"35–45 min"},
@@ -11,8 +11,7 @@ menu:[
 {id:6,n:"Fresh passion juice",t:"ready",p:300,tags:"drink,vitamin c,light",ok:1,range:"10 min"},
 {id:7,n:"Fruit platter",t:"ready",p:550,tags:"fruit,fibre,vitamin,light",ok:1,range:"10 min"},
 {id:8,n:"Kenyan tea flask",t:"ready",p:250,tags:"drink,warm",ok:1,range:"10 min"}],
-orders:[],ledger:[],queries:[],alerts:[],
-riders:[{id:"R1",n:"Brian Otieno",ph:"0701 111 222",on:0,done:0},{id:"R2",n:"Faith Achieng",ph:"0702 333 444",on:0,done:0}],
+orders:[],payments:[],queries:[],alerts:[],
 users:[],
 chat:WELCOME_CHAT.slice(),
 offers:["Sunset Buffet Night, Friday 7pm. Order 3+ wait-up dishes, get a free juice.","Pool-side Live Band, Saturday 4pm.","Weekday lunch offer: Samosa box + juice for KES 750."],
@@ -33,12 +32,14 @@ const SERVICE_VISUALS=[
 {image:"barizi%20pics/service-weddings-events.jpg",alt:"Elegant outdoor wedding venue"},
 {image:"barizi%20pics/service-boat-rides.jpg",alt:"Guests enjoying a boat ride"}
 ];
-let requestedLedgerDay="";
 let AUTH_USER=null;
+let verifiedPhoneNumber="";
+let remoteRefreshTimer=null;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
+function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
 function loadState(){
-try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;Object.assign(S,cached)}}
+try{const saved=localStorage.getItem("barizi-system-state");if(saved){const cached=JSON.parse(saved);delete cached.users;delete cached.orders;delete cached.menu;delete cached.ledger;delete cached.riders;Object.assign(S,cached)}}
 catch(error){console.error("Could not load shared Barizi data.",error);toast("Saved system data could not be loaded.")}
 S.customerCarts=S.customerCarts||{};S.customerProfiles=S.customerProfiles||{};S.customerChats=S.customerChats||{};
 S.customerAdvisor=S.customerAdvisor||{};
@@ -52,35 +53,64 @@ catch(error){console.error("Could not save shared Barizi data.",error);toast("Co
 loadState();
 function mapMenuRow(row){return{id:Number(row.id),n:row.name,t:row.kind,p:Number(row.price),tags:row.tags||"",ok:row.available?1:0,range:row.time_range||""}}
 function mapOrderRow(row){
-return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_due_now)||0,due:Number(row.balance_due)||0,status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
+return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_paid)||0,due:Math.max(0,Number(row.total_amount)-Number(row.amount_paid)),status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",assignedRiderId:row.assigned_rider_id||"",refundStatus:row.refund_status||"not_required",refundReference:row.refund_reference||"",createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
 }
 async function loadRemoteState(){
 const results=await Promise.all([
 DB.from("menu_items").select("id,name,kind,price,tags,available,time_range").order("id"),
 DB.from("restaurant_settings").select("kitchen_closed").eq("id",true).single(),
-DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false})
+DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false})
 ]);
 for(const result of results)if(result.error)throw result.error;
 S.menu=results[0].data.map(mapMenuRow);
 S.kitchenClosed=Boolean(results[1].data.kitchen_closed);
 S.orders=results[2].data.map(mapOrderRow);
+if(["admin","accountant"].includes(AUTH_USER&&AUTH_USER.role)){
+const {data:payments,error}=await DB.from("barizi_mpesa_payments").select("order_id,stage,amount,phone,status,receipt_number,result_description,created_at,completed_at,orders(order_number)").order("created_at",{ascending:false});
+if(error)throw error;
+S.payments=payments;
+}else S.payments=[];
 }
 async function createRemoteOrder(items,phone,loc,custom){
 const {data:orderId,error}=await DB.rpc("place_barizi_order",{
 p_items:items.map(item=>({item_id:item.id,quantity:1})),
-p_phone:phone,
+p_phone:normalizePhone(phone),
 p_delivery_address:loc,
 p_special_request:custom
 });
 if(error)throw error;
-const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
+const {data,error:readError}=await DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").eq("id",orderId).single();
 if(readError)throw readError;
 return mapOrderRow(data);
 }
-async function persistOrder(order){
-const {data,error}=await DB.from("orders").update({status:order.status,rider_name:order.rider||null,progress:order.prog||0}).eq("id",order.dbId).select("id").single();
+async function apiPost(path,payload){
+const {data,error}=await DB.auth.getSession();
 if(error)throw error;
-if(!data)throw new Error("Order update was not accepted.");
+if(!data.session)throw new Error("Your session expired. Sign in again.");
+const response=await fetch(path,{
+method:"POST",
+headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+body:JSON.stringify(payload)
+});
+let result;
+try{result=await response.json()}catch{throw new Error("The server returned an unreadable response.")}
+if(!response.ok)throw new Error(result.error||"The server could not complete this request.");
+return result;
+}
+async function loadStaffRiders(){
+const result=await apiPost("/api/staff-provision",{action:"list-riders"});
+S.staffRiders=result.riders||[];
+}
+async function transitionOrder(order,action,extra){
+const result=await apiPost("/api/order-transition",{
+orderId:order.dbId,
+action,
+...(extra||{})
+});
+if(result.notificationWarning)toast(result.notificationWarning);
+await loadRemoteState();
+render();
+return result.order;
 }
 async function persistMenuItem(item){
 const {error}=await DB.from("menu_items").update({available:Boolean(item.ok),time_range:item.range}).eq("id",item.id);
@@ -103,32 +133,40 @@ AUTH_USER={id:user.id,email:user.email,username:profile.username||user.email,nam
 if(role!==PAGE){location.replace(PAGE_TABS[role]?role+".html":"customer.html");return}
 S.role=role;
 await loadRemoteState();
+if(role==="gate"||role==="admin")await loadStaffRiders();
 render();
+if(!remoteRefreshTimer)remoteRefreshTimer=setInterval(()=>{
+if(document.visibilityState==="hidden")return;
+loadRemoteState().then(()=>{
+if(PAGE==="gate"||PAGE==="admin")return loadStaffRiders();
+}).then(render).catch(error=>console.error("Could not refresh Barizi order status.",error));
+},15000);
 }catch(error){
 console.error("Could not initialize Barizi from Supabase.",error);
 $("#app").innerHTML=`<div class="card alert" role="alert">Could not load Barizi data from Supabase. ${esc(error.message||"Check your connection and account permissions.")} <button type="button" onclick="location.reload()">Try again</button></div>`;
 }
 }
 const P=s=>Math.round(s);
-function localDay(value){const d=new Date(value),pad=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
 function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function toast(m){const d=document.createElement("div");d.textContent=m;$("#toast").append(d);setTimeout(()=>d.remove(),4200)}
-function sms(o,m){toast("📱 SMS to "+o.phone+": "+m)}
 function reportActionError(error){console.error("Barizi action failed.",error);toast(error&&error.message?error.message:"Could not save this change to Supabase.");loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Supabase data after an action failed.",loadError))}
 function nav(user){const n=$("#roles");n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span><button data-a="logout">Sign out</button>`:"";n.onclick=e=>{if(e.target.closest('[data-a="logout"]'))act("logout").catch(reportActionError)}}
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
-const O=id=>S.orders.find(o=>o.id==id),st={placed:"Sent to kitchen",preparing:"Being prepared",packed:"Packed & scanned, waiting at gate",enroute:"On the way",delivered:"Delivered, please confirm",done:"Completed",cancelled:"Cancelled by chef"};
-function addLedgerEntry(type,o,amt,status,relatedEntry){const now=Date.now(),entry={id:"LE"+now+"-"+S.ledger.length,order:o.id,type,amt:P(amt),status,timestamp:new Date(now).toISOString(),day:localDay(now),customerUsername:o.customerUsername||"",customer:o.customerName||"Customer",phone:o.phone||"",items:o.items.map(i=>i.n).join(", "),orderTotal:o.total};if(relatedEntry)entry.relatedEntry=relatedEntry;S.ledger.push(entry);return entry}
-function reversalStatus(entry){const decisions=S.ledger.filter(l=>l.relatedEntry==entry.id).sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));return decisions.length?decisions[decisions.length-1].status:entry.status}
+const O=id=>S.orders.find(o=>o.id==id),st={awaiting_payment:"Waiting for STK payment",placed:"Paid; sent to kitchen",preparing:"Being prepared",packed:"Packed; waiting at gate",enroute:"On the way",arrived:"Rider arrived",delivered:"Delivered; confirm receipt",done:"Completed",cancelled:"Cancelled by kitchen"};
 function checkFraud(){const f=[];const by={};
-S.orders.forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["High","Large order "+o.id+" ("+KES(o.total)+") needs verification"])});
-Object.entries(by).forEach(([p,c])=>{if(c>=4)f.push(["Medium","Phone "+p+" placed "+c+" orders, possible card testing / abuse"])});
-const rv=S.ledger.filter(l=>l.type=="reversal");if(rv.length>=3)f.push(["High","Repeated reversals ("+rv.length+"), review chef cancellation pattern"]);
-rv.forEach(l=>{const o=O(l.order);if(o&&Date.now()-o.paidAt>864e5)f.push(["High","Reversal on "+l.order+" is past the 24h window"]);if(l.amt!=P(o.paid*.8))f.push(["High","Reversal amount on "+l.order+" is not 80% of the amount received"])});
-S.ledger.filter(l=>l.type=="payment"&&l.amt<=0).forEach(l=>f.push(["High","Zero/negative payment on "+l.order]));
-if(f.length)S.alerts=f;return S.alerts}
+S.orders.filter(o=>o.paymentStatus=="partial"||o.paymentStatus=="received").forEach(o=>{by[o.phone]=(by[o.phone]||0)+1;if(o.total>15000)f.push(["Review","Large paid order "+o.id+" ("+KES(o.total)+") needs staff review"])});
+Object.entries(by).forEach(([phone,count])=>{if(phone&&count>=4)f.push(["Review","Phone "+phone+" has "+count+" paid orders; verify the activity with the customer"])});
+return f}
 function render(){const user=sessionUser(),a=$("#app");if(!user){location.replace("login.html");return}nav(user);a.innerHTML=({customer:vCust,chef:vChef,gate:vGate,rider:vRider,accountant:vAcc,admin:vAdmin})[PAGE]();
 a.onclick=ev=>{const t=ev.target.closest("button");if(!t)return;if(t.dataset.t){S.tab=t.dataset.t;render()}else if(t.dataset.a){act(t.dataset.a,t.dataset.i,t).catch(reportActionError)}};
+const phoneInput=$("#ph");
+if(phoneInput)phoneInput.oninput=()=>{
+if(verifiedPhoneNumber&&normalizePhone(phoneInput.value)!==verifiedPhoneNumber)verifiedPhoneNumber="";
+const message=$("#phoneVerificationMessage");
+if(message)message.textContent=verifiedPhoneNumber?"Phone verified.":"Verify this phone number before placing the order.";
+const placeOrder=$('[data-a="pay"]');
+if(placeOrder)placeOrder.disabled=verifiedPhoneNumber!==normalizePhone(phoneInput.value);
+};
 const inviteForm=$("#staffInviteForm");
 if(inviteForm)inviteForm.onsubmit=async ev=>{
 ev.preventDefault();
@@ -141,7 +179,7 @@ if(!data.session)throw new Error("Your session expired. Sign in again.");
 const response=await fetch("/api/staff-provision",{
 method:"POST",
 headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
-body:JSON.stringify({action:"invite",email:$("#staffEmail").value,role:$("#staffRole").value})
+body:JSON.stringify({action:"invite",email:$("#staffEmail").value,name:$("#staffName").value,role:$("#staffRole").value})
 });
 const result=await response.json();
 if(!response.ok)throw new Error(result.error||"Could not send the staff invitation.");
@@ -176,18 +214,25 @@ message.textContent=error.message||"Could not reset Auth accounts.";
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
 function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
-if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">The database calculates the order total. M-Pesa payment is not connected yet, so the amount due will remain unverified.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
+if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Orders are sent to the kitchen only after Safaricom confirms the STK payment. Wait-up dishes require 80% upfront and the remaining 20% by STK at delivery.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
 if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
-return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${c.n} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":c.range}</span></span><span>${KES(c.p)} <button data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Total <b>${KES(tot)}</b><br>Pay now online <b>${KES(pay)}</b>${w?`<br>Pay on arrival (20% of wait-up items) <b>${KES(wt*.2)}</b>`:""}</p>
-<label>Phone for notifications<br><input id="ph" value="${esc(S.phone)}"></label>
+return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${c.n} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":c.range}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
+<label>Verified Kenyan mobile number for STK and updates<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
+<p><button type="button" data-a="sendPhoneCode">Send SMS verification code</button></p>
+<label>6-digit SMS code<br><input id="phoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
+<p><button type="button" data-a="verifyPhoneCode">Verify phone</button></p>
+<p id="phoneVerificationMessage" role="status" aria-live="polite">${verifiedPhoneNumber===normalizePhone(S.phone)?"Phone verified.":"Verify your phone before placing the order."}</p>
 <p><label>Delivery location<br><input id="loc" value="${esc(S.loc)}" placeholder="Type your location or use GPS" size="30"></label> <button data-a="gps">Use my GPS</button></p>
 <label>Special request (custom meal goes to chef)<br><input id="cus" size="36" placeholder="e.g. no pepper, less salt"></label>
-<p class="mut">Online payments are not connected. Placing an order records it in Supabase; it does not charge you or confirm payment.</p>
-<button class="p" data-a="pay">Place order · ${KES(pay)} due now</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
-if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+`<section class="customer-tracking-background">`+(own.length?own.map(o=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · Payment ${o.paymentStatus=="received"?"received":"not integrated"} · Due now ${KES(o.paid)}${o.due?" · Balance on arrival "+KES(o.due):""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
-${o.status=="cancelled"&&o.paymentStatus=="received"?`<p>A refund request is awaiting accounts review.</p>`:""}
-${["enroute","delivered"].includes(o.status)?`<div class="route"><i></i><b style="left:4%">🏨</b><b style="left:96%">📍</b><b style="left:${4+o.prog*.92}%">🏍️</b></div><div class="mut">Rider: ${esc(o.rider)} · ${P((100-o.prog)/10)} min away</div>`:o.status=="packed"?`<p class="mut">Tracking starts once the gate officer clears your rider.</p>`:""}
-${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${o.id}">I received my order${o.due?" &amp; paid the balance":""}</button>`:""}</div>`).join(""):`<p>No orders yet.</p>`)+`</section>`}
+<p class="mut">The kitchen receives an order only after Safaricom confirms the STK deposit. No cash or card payments are accepted.</p>
+<button class="p" data-a="pay" ${verifiedPhoneNumber===normalizePhone(S.phone)?"":"disabled"}>Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
+if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
+${o.status=="awaiting_payment"?`<p>Approve the M-Pesa STK prompt on ${esc(o.phone)}. The kitchen will receive the order after Safaricom confirms payment.</p><button class="p" data-a="initialStk" data-i="${esc(o.id)}">Request STK deposit again</button>`:""}
+${o.status=="arrived"&&o.due?`<p>Your rider has arrived. Pay the remaining balance using the STK prompt sent by the rider.</p>`:""}
+${o.refundStatus=="manual_review"?`<p class="alert">Accounts is reviewing the M-Pesa refund. Refunds are not automatic.</p>`:""}
+${o.refundStatus=="processed"?`<p>Refund reference: ${esc(o.refundReference)}</p>`:""}
+${o.status=="enroute"||o.status=="arrived"?`<p class="mut">Rider: ${esc(o.rider)} · Delivery status updates refresh automatically.</p>`:o.status=="packed"?`<p class="mut">Your paid order is packed and waiting at the gate.</p>`:""}
+${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${esc(o.id)}">I received my order</button>`:""}</div>`}).join(""):`<p>No orders yet.</p>`)+`</section>`}
 if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
 if(S.tab=="offers")return T+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map((offer,i)=>{const visual=OFFER_VISUALS[i];if(!visual)return `<div class="card">${esc(offer)}</div>`;const details=String(offer).replace(/^[^,:]+[:,]\s*/,"");return `<article class="card offer-card"><h3>${visual.title}</h3><img src="${visual.image}" alt="${visual.alt}"><p>${esc(details)}</p></article>`}).join("")}</div>`;
 return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map((service,i)=>{const visual=SERVICE_VISUALS[i];if(!visual)return `<div class="card"><b>${esc(service)}</b><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div>`;return `<article class="card offer-card service-card"><h3>${esc(service)}</h3><img src="${visual.image}" alt="${visual.alt}"><div class="service-card-details"><p class="mut">Call reception to enquire or book.</p><button data-a="rec" data-i="${esc(service)}">Request a call from reception</button></div></article>`}).join("")}</div>`}
@@ -287,7 +332,7 @@ let r=intro+":";
 r+=scored.map((x,i)=>{const m=x.m,detail=x.why.length?x.why.join(" and "):("suitable for your request");return `<br>${i+1}. <b>${m.n}</b> — ${KES(m.p)}; ${detail}. ${m.t=="ready"?"Ready for 10-minute delivery.":"Time range: "+m.range+"."}`}).join("");
 if(p.conditions.includes("diabetes")||p.conditions.includes("hypertension")||p.conditions.includes("ckd"))r+="<br><br><b>Safety note:</b> this is general food guidance; confirm restrictions with a clinician or dietitian.";
 if(/pregnan/.test(q)||/eating disorder|calorie/.test(q))r+="<br><br><b>Please confirm with a clinician:</b> pregnancy and eating-disorder needs require individual professional advice.";
-if(/allerg|no |without|less|extra|custom|add/.test(q)){r+="<br>I’ve flagged this request for chef review before it is served.";S.alerts.push(["Info","Meal advisor customisation request: “"+q+"”"]);S.customPending=1}
+if(/allerg|no |without|less|extra|custom|add/.test(q))r+="<br>Add this as a special request when you place the order so the kitchen can review it. Ask the chef to confirm allergens and cross-contact.";
 saveState();return r}
 function bot(q){
 q=q.toLowerCase().trim();
@@ -384,36 +429,34 @@ return `<div style="margin:8px 0"><b>${index+1}. ${esc(m.n)}</b> — ${KES(m.p)}
 return `Based on the available menu and your preferences, here are options:<br>${lines}<small>Recommendations use menu labels only; they are not medical or allergy-safety advice. Please confirm ingredients with the chef if needed.</small>`;
 }
 /* CHEF */
-function vChef(){const T=tabs([["orders","Orders"],["menu","Menu & availability"]]);
+function vChef(){const T=tabs([["orders","Orders"],["menu","Menu & availability"]]),queue=S.orders.filter(o=>["placed","preparing"].includes(o.status)&&["partial","received"].includes(o.paymentStatus));
 if(S.tab=="menu")return T+`<label class="row"><input type="checkbox" data-a="kc" ${S.kitchenClosed?"checked":""}> Kitchen partial closure (hides wait-up menu from customers)</label><div class="scroll"><table><tr><th>Dish</th><th>Type</th><th>Time range</th><th>Available</th></tr>${S.menu.map(m=>`<tr><td>${m.n}</td><td>${m.t}</td><td><input size="9" value="${m.range}" data-a="rng" data-i="${m.id}"></td><td><input type="checkbox" ${m.ok?"checked":""} data-a="av" data-i="${m.id}"></td></tr>`).join("")}</table></div>`;
-return T+(S.customPending?`<div class="card alert">Customer asked for a custom meal. <button class="p" data-a="thumb">👍 Approve &amp; proceed</button></div>`:"")+(S.orders.length?S.orders.map(o=>`<div class="card" style="margin:10px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")}${o.custom?" · NOTE: "+esc(o.custom):""}</div><div class="row" style="margin-top:6px">
-${o.status=="placed"?`<button class="p" data-a="prep" data-i="${o.id}">Start preparing</button>`:""}
-${o.status=="preparing"?`<button class="p" data-a="pack" data-i="${o.id}">Scan package &amp; send to gate</button>`:""}
-${["placed","preparing"].includes(o.status)?`<button class="d" data-a="cancel" data-i="${o.id}">Cancel (customer called)</button>`:""}</div></div>`).join(""):`<p>No orders yet. Place one from the Customer view.</p>`)}
+return T+(queue.length?queue.map(o=>`<div class="card" style="margin:10px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")}${o.custom?" · NOTE: "+esc(o.custom):""}</div><p class="mut">Payment confirmed · ${KES(o.paid)} received${o.due?` · ${KES(o.due)} remains due by STK at delivery`:""}</p><div class="row" style="margin-top:6px">
+${o.status=="placed"?`<button class="p" data-a="prep" data-i="${esc(o.id)}">Start preparing</button>`:""}
+${o.status=="preparing"?`<button class="p" data-a="pack" data-i="${esc(o.id)}">Pack &amp; send to gate</button>`:""}
+${["placed","preparing"].includes(o.status)?`<button class="d" data-a="cancel" data-i="${esc(o.id)}">Cancel order</button>`:""}</div></div>`).join(""):`<p>No paid orders are waiting for the kitchen.</p>`)}
 /* GATE */
-function vGate(){const l=S.orders.filter(o=>o.status=="packed");return `<h2>Gate clearance</h2><p class="mut">Scan or enter the order number, confirm the rider’s fingerprint sign-out, then clear. Customer tracking starts on clearance.</p>${l.length?l.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<div class="row" style="margin-top:6px"><select id="rd${esc(o.id)}">${S.riders.map(r=>`<option value="${esc(r.id)}">${esc(r.n)}</option>`).join("")}</select><button data-a="fp" data-i="${esc(o.id)}">Rider fingerprint sign-out</button><span id="fp${esc(o.id)}" class="tag">Not verified</span><button class="p" data-a="clear" data-i="${esc(o.id)}">Scan &amp; clear</button></div></div>`).join(""):`<p>Nothing waiting at the gate.</p>`}`}
+function vGate(){const l=S.orders.filter(o=>o.status=="packed");return `<h2>Gate dispatch</h2><p class="mut">Assign an active Supabase rider account to each packed, paid order. Only that authenticated rider can update its delivery.</p>${l.length?l.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p class="mut">STK payment confirmed · ${KES(o.paid)} received${o.due?` · balance ${KES(o.due)} due at delivery`:""}</p><div class="row" style="margin-top:6px"><select id="rd${esc(o.dbId)}" required><option value="">Choose an active rider</option>${S.staffRiders.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${esc(r.email)}</option>`).join("")}</select><button class="p" data-a="dispatch" data-i="${esc(o.id)}"${S.staffRiders.length?"":" disabled"}>Assign &amp; dispatch</button></div></div>`).join(""):`<p>Nothing waiting at the gate.</p>`}${S.staffRiders.length?"":`<p class="alert">No active rider accounts are available. An administrator must invite a staff member with the rider role.</p>`}`}
 /* RIDER */
-function vRider(){const user=sessionUser(),me=S.riders.find(r=>r.n==user.name)||{n:user.name,done:0},j=S.orders.filter(o=>o.rider==me.n&&["packed","enroute","delivered"].includes(o.status));return `<h2>Rider app · ${esc(me.n)}</h2><div class="card"><b>${me.done}</b> deliveries · earned <b>${KES(me.done*COMM)}</b> (KES ${COMM} each). Location shared with company while on shift.</div><h3>Dispatch jobs</h3>${j.length?j.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> → ${esc(o.loc||"customer location")} · ${st[o.status]}${o.status=="enroute"?`<div class="row" style="margin-top:6px"><button class="p" data-a="drop" data-i="${o.id}">Mark delivered</button></div>`:""}</div>`).join(""):`<p>No jobs right now.</p>`}`}
+function vRider(){const user=sessionUser(),jobs=S.orders.filter(o=>o.assignedRiderId==user.id&&["enroute","arrived"].includes(o.status));return `<h2>Rider app · ${esc(user.name)}</h2><p class="mut">Only orders assigned to your authenticated rider account appear here.</p><h3>My deliveries</h3>${jobs.length?jobs.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p>${esc(o.loc||"Customer location")} · ${st[o.status]}</p><p class="mut">STK paid ${KES(o.paid)}${o.due?` · remaining ${KES(o.due)}`:""}</p>${o.status=="enroute"?`<button class="p" data-a="arrive" data-i="${esc(o.id)}">Mark arrival at customer</button>`:""}${o.status=="arrived"&&o.paymentStatus=="partial"?`<button class="p" data-a="balanceStk" data-i="${esc(o.id)}">Request remaining STK payment</button>`:""}${o.status=="arrived"&&o.paymentStatus=="received"?`<button class="p" data-a="deliver" data-i="${esc(o.id)}">Confirm paid handoff</button>`:""}</div>`).join(""):`<p>No deliveries are assigned to your account.</p>`}`}
 /* ACCOUNTANT */
 function vAcc(){const T=tabs([["ledger","Ledger"],["rev","Reversals"],["ai","AI fraud watch"]]);
-if(S.tab=="rev"){const r=S.ledger.filter(l=>l.type=="reversal");return T+(r.length?`<table><tr><th>Order</th><th>Amount</th><th>Status</th><th></th></tr>${r.map(l=>{const status=reversalStatus(l);return `<tr><td>${l.order}</td><td>${KES(l.amt)}</td><td>${status}</td><td>${status=="pending"?`<button class="p" data-a="rvok" data-i="${S.ledger.indexOf(l)}">Approve</button> <button data-a="rvno" data-i="${S.ledger.indexOf(l)}">Reject</button>`:""}</td></tr>`}).join("")}</table><p class="mut">Reversal = 80% of amount received, approved within 24h of payment.</p>`:`<p>No reversal requests.</p>`)}
-if(S.tab=="ai"){const f=checkFraud();return T+`<h2>AI fraud analysis</h2><p class="mut">Rules: large amounts, repeated phone use, reversal count, 24h window, 80% reversal rule. Alerts go to admin and accountant.</p>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):`<p>No suspicious activity detected.</p>`}`}
-const tot=S.ledger.filter(l=>l.type=="payment"&&l.status!="rejected").reduce((s,l)=>s+l.amt,0),rv=S.ledger.filter(l=>l.type=="reversal"&&l.status=="approved").reduce((s,l)=>s+l.amt,0);
-return T+`<div class="row"><div class="card">Received <b>${KES(tot)}</b></div><div class="card">Reversed <b>${KES(rv)}</b></div><div class="card">Net <b>${KES(tot-rv)}</b></div></div><div class="scroll"><table><tr><th>Order</th><th>Type</th><th>Amount</th><th>Status</th></tr>${S.ledger.map(l=>`<tr><td>${l.order}</td><td>${l.type}</td><td>${KES(l.amt)}</td><td>${l.status}</td></tr>`).join("")||"<tr><td colspan=4>No transactions yet</td></tr>"}</table></div>`}
+if(S.tab=="rev"){const refunds=S.orders.filter(o=>o.refundStatus=="manual_review");return T+(refunds.length?`<p class="mut">Issue the customer refund through your Safaricom business channel first, then record its M-Pesa receipt below. Refunds are not automatic.</p><table><tr><th>Order</th><th>Customer</th><th>Refund review</th><th>Action</th></tr>${refunds.map(o=>`<tr><td>${esc(o.id)}</td><td>${esc(o.customerName)}</td><td>${KES(o.paid)} received</td><td><button class="p" data-a="refundProcessed" data-i="${esc(o.id)}">Record processed refund</button></td></tr>`).join("")}</table>`:`<p>No refunds are awaiting accounts review.</p>`)};
+if(S.tab=="ai"){const f=checkFraud();return T+`<h2>Order activity review</h2><p class="mut">Simple review flags only: large paid orders and repeated verified-phone activity. These are not an automated fraud determination.</p>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):`<p>No activity flags detected.</p>`}`}
+const successful=S.payments.filter(p=>p.status=="succeeded"),total=successful.reduce((sum,p)=>sum+Number(p.amount),0),pending=S.payments.filter(p=>p.status=="pending").length;
+return T+`<div class="row"><div class="card">Confirmed M-Pesa receipts <b>${KES(total)}</b></div><div class="card">Successful transactions <b>${successful.length}</b></div><div class="card">Pending STK requests <b>${pending}</b></div></div>${mpesaPaymentsTable(S.payments)}`}
 /* ADMIN */
-function ledgerTable(records){return records.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Customer</th><th>Phone</th><th>Order</th><th>Items</th><th>Order total</th><th>Transaction</th><th>Amount</th><th>Status</th></tr></thead><tbody>${records.map(l=>`<tr><td>${l.timestamp?esc(new Date(l.timestamp).toLocaleString()):"Undated"}</td><td>${esc(l.customer)}</td><td>${esc(l.phone)}</td><td>${esc(l.order)}</td><td>${esc(l.items)}</td><td>${l.orderTotal==null?"-":KES(l.orderTotal)}</td><td>${esc(l.type)}</td><td>${KES(l.amt)}</td><td>${esc(l.status)}</td></tr>`).join("")}</tbody></table></div>`:`<p>No ledger records for this date.</p>`}
+function mpesaPaymentsTable(payments){return payments.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Order</th><th>Stage</th><th>Phone</th><th>Amount</th><th>M-Pesa receipt</th><th>Status</th><th>Provider result</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${p.completed_at?esc(new Date(p.completed_at).toLocaleString()):esc(new Date(p.created_at).toLocaleString())}</td><td>${esc(p.orders&&p.orders.order_number||p.order_id)}</td><td>${esc(p.stage)}</td><td>${esc(p.phone)}</td><td>${KES(p.amount)}</td><td>${esc(p.receipt_number||"-")}</td><td>${esc(p.status)}</td><td>${esc(p.result_description||"-")}</td></tr>`).join("")}</tbody></table></div>`:`<p>No M-Pesa attempts have been recorded.</p>`}
 function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Customer queries"],["ledger","Transaction ledger"]]);
-if(S.tab=="ledger"){
-const today=localDay(Date.now()),todayRecords=S.ledger.filter(l=>(l.day||"unknown")==today).slice().sort((a,b)=>String(b.timestamp).localeCompare(String(a.timestamp))),days=[...new Set(S.ledger.map(l=>l.day||"unknown").filter(d=>d!=today))].sort().reverse();
-let history="<p>No previous-day records have been archived yet.</p>";
-if(days.length){const options=days.map(d=>`<option value="${esc(d)}"${d==requestedLedgerDay?" selected":""}>${d=="unknown"?"Undated prior records":esc(d)}</option>`).join("");history=`<div class="row"><label for="ledgerDay">Choose a saved date</label><select id="ledgerDay">${options}</select><button class="p" data-a="ledgerHistory">Load history</button></div>`;if(requestedLedgerDay){const records=S.ledger.filter(l=>(l.day||"unknown")==requestedLedgerDay).slice().sort((a,b)=>String(b.timestamp).localeCompare(String(a.timestamp)));history+=`<h3>Read-only records - ${requestedLedgerDay=="unknown"?"Undated prior records":esc(requestedLedgerDay)}</h3>${ledgerTable(records)}`}else history+="<p class=\"mut\">Select a date and choose Load history to view archived entries.</p>"}
-return T+`<h2>Today's ledger - ${esc(today)}</h2><p class="mut">Today is shown automatically; previous dates are not opened until requested. Ledger rows are read-only. This browser-only system stores records on this device and does not provide tamper-proof or permanent storage.</p>${ledgerTable(todayRecords)}<hr><h3>Historical ledger</h3>${history}`
-}
+if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments)}`;
 if(S.tab=="users")return T+`<div class="card">
 <h2>Staff accounts</h2>
 <p>Invite staff through Supabase Auth. They set their own passwords; roles are assigned securely by the server.</p>
 <form id="staffInviteForm">
+<label>Staff name<br><input id="staffName" maxlength="80" autocomplete="name" required></label>
+<p>
 <label>Staff email<br><input id="staffEmail" type="email" autocomplete="email" maxlength="254" required></label>
+</p>
 <p><label>Role<br><select id="staffRole" required><option value="chef">Chef / Kitchen</option><option value="gate">Gate</option><option value="rider">Rider</option><option value="accountant">Accountant</option><option value="admin">Admin</option></select></label></p>
 <button class="p" type="submit">Send invitation</button>
 </form>
@@ -421,14 +464,14 @@ if(S.tab=="users")return T+`<div class="card">
 <p class="mut">Roles activate only after the invitee accepts the email, creates a password, and signs in. Self-registration always creates a customer account.</p>
 <hr>
 <h3>Remove other sign-in accounts</h3>
-<p class="alert">This removes every Supabase Auth account except the allowlisted owner. It does not erase orders, profiles, menu items, or settings. This action cannot be undone.</p>
+<p class="alert">This removes every Supabase Auth account except the allowlisted owner and deletes the associated profiles. Order records and items are retained, with customer access detached. Menu items and settings are unchanged. This action cannot be undone.</p>
 <form id="resetAuthForm">
 <label>Type <code>DELETE OTHER AUTH USERS</code> to confirm<br><input id="resetAuthConfirmation" autocomplete="off" required></label>
 <p><button class="d" type="submit">Remove other Auth accounts</button></p>
 </form>
 <p id="resetAuthMessage" role="status" aria-live="polite"></p>
 </div>`;
-if(S.tab=="riders")return T+`<table><tr><th>ID</th><th>Name</th><th>Phone</th><th>Deliveries</th><th>Commission</th></tr>${S.riders.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.n)}</td><td>${esc(r.ph)}</td><td>${r.done}</td><td>${KES(r.done*COMM)}</td></tr>`).join("")}</table><p class="mut">Rider sign-in accounts are created through Supabase Auth and assigned the rider role by an administrator.</p>`;
+if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real invited Supabase Auth accounts with the active rider role.</p>`;
 if(S.tab=="q")return T+(S.queries.length?S.queries.map(q=>`<div class="card" style="margin:6px 0">${esc(q.t)} ${q.custom?`<span class="tag fast">custom</span>`:""}</div>`).join(""):`<p>No customer queries yet.</p>`);
 const f=checkFraud();return T+`<div class="row"><div class="card">Orders <b>${S.orders.length}</b></div><div class="card">Active <b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="card">Cancelled <b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="card">Alerts <b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):"<p>All clear.</p>"}`}
 /* ACTIONS */
@@ -439,46 +482,73 @@ saveState();const {error}=await DB.auth.signOut();if(error)throw error;
 AUTH_USER=null;location.replace("login.html");return
 }
 if(user.role=="customer"&&i&&O(i)&&O(i).customerUsername!=user.id){toast("You can only view or update your own orders.");return}
-if(a=="ledgerHistory"){const select=$("#ledgerDay"),day=select&&select.value,valid=S.ledger.some(l=>(l.day||"unknown")==day&&day!=localDay(Date.now()));if(valid)requestedLedgerDay=day;render();return}
 const o=O(i);
 if(a=="add"){S.cart.push({...S.menu.find(m=>m.id==i)});toast("Added to your order")}
 if(a=="rm")S.cart.splice(i,1);
 if(a=="gps"){S.loc=$("#loc").value;saveState();navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>{S.loc=p.coords.latitude.toFixed(4)+", "+p.coords.longitude.toFixed(4);saveState();render()},()=>toast("GPS blocked. Please type your location.")):0;return}
+if(a=="sendPhoneCode"){
+const phone=$("#ph").value;
+if(!normalizePhone(phone)){toast("Enter a valid Kenyan mobile number.");return}
+S.phone=phone;saveState();
+const result=await apiPost("/api/phone-verification",{action:"send-code",phone});
+$("#phoneVerificationMessage").textContent=result.message;
+toast(result.message);return
+}
+if(a=="verifyPhoneCode"){
+const phone=$("#ph").value,code=$("#phoneCode").value.trim();
+if(!normalizePhone(phone)){toast("Enter a valid Kenyan mobile number.");return}
+const result=await apiPost("/api/phone-verification",{action:"verify-code",phone,code});
+verifiedPhoneNumber=result.phone;
+$("#phoneVerificationMessage").textContent=result.message;
+const placeOrder=$('[data-a="pay"]');if(placeOrder)placeOrder.disabled=false;
+toast(result.message);return
+}
 if(a=="pay"){
 S.phone=$("#ph").value;S.loc=$("#loc").value;
 if(!S.cart.length){toast("Add at least one menu item first.");return}
-if(!S.loc.trim()||S.phone.replace(/\D/g,"").length<9){toast("Add a valid phone number and your location first.");return}
-const order=await createRemoteOrder([...S.cart],S.phone,S.loc,$("#cus").value.trim());
-S.orders.unshift(order);S.cart=[];S.tab="track";
-toast("Order "+order.id+" saved to Supabase. Payment has not been processed.");
-if(order.custom){S.customPending=1;S.alerts.push(["Info","Custom note on "+order.id+": "+order.custom])}
+if(verifiedPhoneNumber!==normalizePhone(S.phone)){toast("Verify the phone number by SMS before placing the order.");return}
+if(!S.loc.trim()){toast("Add your delivery location first.");return}
+const order=await createRemoteOrder([...S.cart],verifiedPhoneNumber,S.loc,$("#cus").value.trim());
+S.cart=[];S.tab="track";saveState();
+try{
+const result=await apiPost("/api/mpesa",{action:"start",orderId:order.dbId,stage:"initial"});
+toast(result.message||"Approve the STK prompt on your phone.");
+}catch(error){
+console.error("The order was saved but the STK prompt could not be started.",error);
+toast("Order "+order.id+" was saved but payment did not start: "+(error.message||"Try STK again from Orders & tracking."));
 }
-if(a=="confirm"){o.status="done";const r=S.riders.find(r=>r.n==o.rider);if(r)r.done++;toast("Order "+o.id+" marked complete. Payment is not verified by this app.")}
+await loadRemoteState();render();return
+}
+if(["initialStk","balanceStk"].includes(a)&&o){
+const stage=a=="initialStk"?"initial":"balance";
+const result=await apiPost("/api/mpesa",{action:"start",orderId:o.dbId,stage});
+toast(result.message);return
+}
+if(["confirm","prep","pack","dispatch","arrive","deliver","cancel"].includes(a)&&o){
+let action={confirm:"customer_confirm",prep:"start_preparing",pack:"pack",dispatch:"dispatch",arrive:"arrive",deliver:"deliver",cancel:"cancel"}[a];
+const extra={};
+if(a=="dispatch"){
+extra.riderId=$("#rd"+o.dbId).value;
+if(!extra.riderId){toast("Choose an active rider before dispatching.");return}
+}
+if(a=="cancel"&&!window.confirm("Cancel this order? Any STK deposit will require manual accounts review; it will not be refunded automatically."))return;
+await transitionOrder(o,action,extra);return
+}
+if(a=="refundProcessed"&&o){
+const refundReference=window.prompt("Enter the M-Pesa receipt reference after sending the refund outside Barizi:");
+if(!refundReference||refundReference.trim().length<3)return;
+await transitionOrder(o,"refund_processed",{refundReference:refundReference.trim()});return
+}
 if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to order.")}
 if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v});S.chat.push({b:1,t:bot(v)})}
 if(a=="rec")toast("Reception will call you about “"+i+"”.");
 if(a=="kc")S.kitchenClosed=el.checked;
 if(a=="rng")S.menu.find(m=>m.id==i).range=el.value;
 if(a=="av")S.menu.find(m=>m.id==i).ok=el.checked?1:0;
-if(a=="thumb"){S.customPending=0;toast("👍 Chef approved the custom meal. Quick delivery will follow.")}
-if(a=="prep"){o.status="preparing";sms(o,"Chef has started your meal.")}
-if(a=="pack"){o.status="packed";sms(o,"Your order was scanned out of the kitchen and is at the gate.")}
-if(a=="cancel"){
-o.status="cancelled";
-if(o.paymentStatus=="received")addLedgerEntry("reversal",o,P(o.paid*.8),"pending");
-else toast("Order cancelled. No refund was recorded because no payment is connected.");
-}
-if(a=="fp"){$("#fp"+i).textContent="Fingerprint OK ✓";$("#fp"+i).className="tag ok";o.fp=1;saveState();return}
-if(a=="clear"){if(!o.fp){toast("Rider fingerprint sign-out required first.");return}o.rider=S.riders.find(r=>r.id==$("#rd"+i).value).n;o.status="enroute";o.prog=0;sms(o,"Gate cleared. Rider "+o.rider+" is on the way. Open Tracking.");startTrack(o)}
-if(a=="drop"){o.status="delivered";sms(o,"Your order has arrived. Please confirm in the app.")}
-if(a=="rvok"){const l=S.ledger[i],order=O(l.order);if(l&&order)addLedgerEntry("reversal decision",order,l.amt,Date.now()-order.paidAt>864e5?"rejected (over 24h)":"approved",l.id)}
-if(a=="rvno"){const l=S.ledger[i],order=O(l.order);if(l&&order)addLedgerEntry("reversal decision",order,0,"rejected",l.id)}
 if(a=="perm"||a=="adduser"||a=="addrider"){toast("Manage staff accounts and roles through Supabase Auth, not browser-stored passwords.");return}
-if(["confirm","prep","pack","cancel","clear","drop"].includes(a)&&o)await persistOrder(o);
 if(a=="kc")await persistKitchenSetting();
 if(a=="rng"||a=="av")await persistMenuItem(S.menu.find(m=>m.id==i));
 saveState();render()
 }
 document.addEventListener("change",e=>{const t=e.target;if(t.dataset&&t.dataset.a&&(t.type=="checkbox"||t.tagName=="INPUT")&&["kc","rng","av"].includes(t.dataset.a))act(t.dataset.a,t.dataset.i,t).catch(reportActionError)});
-function startTrack(o){const iv=setInterval(()=>{if(o.status!="enroute"){clearInterval(iv);return}o.prog=Math.min(100,o.prog+10);persistOrder(o).catch(reportActionError);saveState();if(S.role=="customer"&&S.tab=="track")render()},2000)}
 initialize();
