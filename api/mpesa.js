@@ -109,7 +109,8 @@ module.exports = async function handler(request, response) {
   if (!serviceRoleKey) {
     return respond(response, 503, {
       code: "STK_NOT_CONFIGURED",
-      error: "STK payments are not configured on this deployment."
+      error: "STK payments are not configured on this deployment.",
+      configurationIssues: ["SUPABASE_SERVICE_ROLE_KEY"]
     });
   }
 
@@ -139,12 +140,30 @@ module.exports = async function handler(request, response) {
   const passkey = process.env.MPESA_PASSKEY;
   const consumerKey = process.env.MPESA_CONSUMER_KEY;
   const consumerSecret = process.env.MPESA_CONSUMER_SECRET;
-  if (!["sandbox", "production"].includes(environment) ||
-      !["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType) ||
-      !callbackUrl || !callbackToken || !shortcode || !passkey || !consumerKey || !consumerSecret) {
+  const configurationIssues = [];
+  if (!["sandbox", "production"].includes(environment)) {
+    configurationIssues.push("MPESA_ENVIRONMENT");
+  }
+  if (!["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType)) {
+    configurationIssues.push("MPESA_TRANSACTION_TYPE");
+  }
+  for (const [name, value] of [
+    ["MPESA_CALLBACK_URL", callbackUrl],
+    ["MPESA_CALLBACK_TOKEN", callbackToken],
+    ["MPESA_SHORTCODE", shortcode],
+    ["MPESA_PASSKEY", passkey],
+    ["MPESA_CONSUMER_KEY", consumerKey],
+    ["MPESA_CONSUMER_SECRET", consumerSecret]
+  ]) {
+    if (typeof value !== "string" || !value.trim()) {
+      configurationIssues.push(name);
+    }
+  }
+  if (configurationIssues.length) {
     return respond(response, 503, {
       code: "STK_CONFIGURATION_INCOMPLETE",
-      error: "Safaricom Daraja configuration is incomplete."
+      error: "Safaricom Daraja configuration is incomplete.",
+      configurationIssues
     });
   }
   const host = environment === "sandbox"

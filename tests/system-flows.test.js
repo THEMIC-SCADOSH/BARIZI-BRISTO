@@ -922,6 +922,41 @@ test("returning to a restored page redirects to sign-in", () => {
   assert.equal(harness.localStorage.getItem("sb-epomafzfxamjklingsjp-auth-token"), null);
 });
 
+test("incomplete STK configuration reports variable names without secret values", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "Sandbox",
+    MPESA_TRANSACTION_TYPE: "InvalidTransactionType",
+    MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async () => {
+    throw new Error("No outbound request should occur for incomplete STK configuration.");
+  }, async () => {
+    const response = await invoke(startMpesa, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: {
+        action: "start",
+        stage: "initial",
+        orderId: "00000000-0000-4000-8000-000000000002"
+      }
+    });
+
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.payload.code, "STK_CONFIGURATION_INCOMPLETE");
+    assert.deepEqual(response.payload.configurationIssues, [
+      "MPESA_ENVIRONMENT",
+      "MPESA_TRANSACTION_TYPE"
+    ]);
+    assert.equal(JSON.stringify(response.payload).includes("test-"), false);
+  });
+});
+
 test("duplicate pending STK attempts return a conflict response", async () => {
   await withEnvironment({
     SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
