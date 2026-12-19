@@ -19,11 +19,23 @@ function parseBody(request) {
 async function requestJson(url, options) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
   const text = await response.text();
+  const responseContentType = response.headers && response.headers.get("content-type");
+  if (!text) {
+    const error = new Error("Safaricom returned an empty response.");
+    error.status = response.status;
+    error.code = "EMPTY_RESPONSE";
+    error.responseContentType = responseContentType || null;
+    throw error;
+  }
   let data;
   try {
-    data = text ? JSON.parse(text) : {};
+    data = JSON.parse(text);
   } catch {
-    throw new Error("Safaricom returned an unreadable response.");
+    const error = new Error("Safaricom returned an unreadable response.");
+    error.status = response.status;
+    error.code = "INVALID_JSON_RESPONSE";
+    error.responseContentType = responseContentType || null;
+    throw error;
   }
   if (!response.ok) {
     const error = new Error(data.errorMessage || data.error || data.ResponseDescription || "Safaricom rejected the request.");
@@ -293,6 +305,7 @@ module.exports = async function handler(request, response) {
       paymentId: paymentId || null,
       status: error.status || null,
       code: error.code || null,
+      responseContentType: error.responseContentType || null,
       message: error.message || "Unknown payment error."
     });
     if (paymentId && !stkAccepted) {
@@ -315,20 +328,23 @@ module.exports = async function handler(request, response) {
         error: "Safaricom accepted the STK request, but Barizi could not save its callback details. Do not retry yet; ask the restaurant to verify the payment."
       });
     }
-    const status = error.status === 401
+    const isCustomerAuthFailure = paymentStep === "authenticate_customer" && error.status === 401;
+    const isPaymentAttemptRejected = paymentStep === "create_payment_attempt" &&
+      error.status === 400 && error.code === "P0001";
+    const status = isCustomerAuthFailure
       ? 401
-      : error.status === 400 && error.code === "P0001"
+      : isPaymentAttemptRejected
         ? 400
         : 502;
     return respond(response, status, {
       code: status === 401
         ? "AUTH_SESSION_EXPIRED"
-        : status === 400
+        : isPaymentAttemptRejected
           ? "PAYMENT_ATTEMPT_REJECTED"
           : "STK_START_FAILED",
       error: status === 401
         ? "Your sign-in may have expired. Sign in again."
-        : status === 400
+        : isPaymentAttemptRejected
           ? error.message
           : "Safaricom could not start the STK request. The order remains unpaid; retry or contact the restaurant."
     });

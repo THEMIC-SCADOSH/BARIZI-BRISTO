@@ -1097,6 +1097,73 @@ test("STK start creates an attempt and attaches the accepted Daraja request", as
   });
 });
 
+test("Daraja OAuth HTTP errors retain diagnostics without becoming auth-session errors", async () => {
+  const errors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => errors.push(args);
+  try {
+    await withEnvironment({
+      SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+      SUPABASE_URL: "https://supabase.example",
+      MPESA_ENVIRONMENT: "sandbox",
+      MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
+      MPESA_CALLBACK_TOKEN: "test-callback-token",
+      MPESA_SHORTCODE: "174379",
+      MPESA_PASSKEY: "test-passkey",
+      MPESA_CONSUMER_KEY: "test-consumer-key",
+      MPESA_CONSUMER_SECRET: "test-consumer-secret"
+    }, async url => {
+      if (url.endsWith("/auth/v1/user")) {
+        return jsonResponse(200, {
+          id: "00000000-0000-4000-8000-000000000001"
+        });
+      }
+      if (url.endsWith("/rpc/barizi_create_mpesa_attempt")) {
+        return jsonResponse(200, [{
+          payment_id: "00000000-0000-4000-8000-000000000003",
+          payment_amount: 960,
+          payment_phone: "254712345678",
+          account_reference: "BB1001"
+        }]);
+      }
+      if (url.includes("/oauth/v1/generate")) {
+        return {
+          ok: false,
+          status: 401,
+          headers: { get: () => "text/html; charset=utf-8" },
+          text: async () => "<html>Authentication rejected.</html>"
+        };
+      }
+      if (url.endsWith("/rpc/barizi_fail_mpesa_attempt")) {
+        return jsonResponse(200, null);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }, async () => {
+      const response = await invoke(startMpesa, {
+        method: "POST",
+        headers: { authorization: "Bearer customer-token" },
+        body: {
+          action: "start",
+          stage: "initial",
+          orderId: "00000000-0000-4000-8000-000000000002"
+        }
+      });
+
+      assert.equal(response.statusCode, 502);
+      assert.equal(response.payload.code, "STK_START_FAILED");
+    });
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  const log = errors.find(args => args[0] === "Could not start Barizi M-Pesa STK payment.");
+  assert.ok(log);
+  assert.equal(log[1].step, "daraja_oauth");
+  assert.equal(log[1].status, 401);
+  assert.equal(log[1].code, "INVALID_JSON_RESPONSE");
+  assert.equal(log[1].responseContentType, "text/html; charset=utf-8");
+});
+
 test("successful Daraja callbacks are queried and reconciled with Supabase", async () => {
   let recordedPayment;
   await withEnvironment({
