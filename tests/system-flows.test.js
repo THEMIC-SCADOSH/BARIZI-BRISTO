@@ -898,6 +898,41 @@ test("duplicate pending STK attempts return a conflict response", async () => {
   });
 });
 
+test("staff accounts cannot start the customer's initial STK payment", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, {
+        id: "00000000-0000-4000-8000-000000000001",
+        app_metadata: { barizi_role: "chef" }
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(startMpesa, {
+      method: "POST",
+      headers: { authorization: "Bearer chef-token" },
+      body: {
+        action: "start",
+        stage: "initial",
+        orderId: "00000000-0000-4000-8000-000000000002"
+      }
+    });
+
+    assert.equal(response.statusCode, 403);
+    assert.match(response.payload.error, /Only the ordering customer/);
+  });
+});
+
 test("STK start creates an attempt and attaches the accepted Daraja request", async () => {
   const stkPayloads = [], attachedRequests = [];
   await withEnvironment({
@@ -913,8 +948,7 @@ test("STK start creates an attempt and attaches the accepted Daraja request", as
   }, async (url, options = {}) => {
     if (url.endsWith("/auth/v1/user")) {
       return jsonResponse(200, {
-        id: "00000000-0000-4000-8000-000000000001",
-        app_metadata: { barizi_role: "customer" }
+        id: "00000000-0000-4000-8000-000000000001"
       });
     }
     if (url.endsWith("/rpc/barizi_create_mpesa_attempt")) {

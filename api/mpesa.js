@@ -151,8 +151,8 @@ module.exports = async function handler(request, response) {
       method: "GET",
       headers: { Authorization: `Bearer ${tokenMatch[1]}` }
     });
-    if (body.stage === "initial" &&
-        (!user.app_metadata || user.app_metadata.barizi_role !== "customer")) {
+    const role = user.app_metadata && user.app_metadata.barizi_role;
+    if (body.stage === "initial" && role && role !== "customer") {
       return respond(response, 403, { error: "Only the ordering customer can start the initial payment." });
     }
     if (body.stage === "balance" &&
