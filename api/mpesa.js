@@ -61,6 +61,7 @@ async function supabaseRequest(url, serviceRoleKey, options) {
 
 function normalizeKenyanPhone(value) {
   let phone = String(value || "").replace(/\D/g, "");
+  if (phone.length < 10 || phone.length > 13) return "";
   if (phone.startsWith("0")) phone = `254${phone.slice(1)}`;
   return /^254[17]\d{8}$/.test(phone) ? phone : "";
 }
@@ -221,7 +222,7 @@ module.exports = async function handler(request, response) {
       })
     });
     return respond(response, 200, {
-      message: `STK prompt sent for KES ${amount}. Approve it on the verified phone to continue.`
+      message: `STK prompt sent for KES ${amount}. Approve it on the phone number provided to continue.`
     });
   } catch (error) {
     if ((error.status === 400 &&

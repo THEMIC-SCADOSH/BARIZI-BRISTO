@@ -128,6 +128,30 @@ function createStorage(values) {
   };
 }
 
+test("checkout validates Kenyan mobile format and the 10-to-13-digit range", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("function normalizePhone(");
+  const end = source.indexOf("\nfunction loadState(", start);
+  assert.ok(start >= 0 && end > start, "phone normalizer exists");
+
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+
+  assert.equal(context.normalizePhone("0712 345 678"), "254712345678");
+  assert.equal(context.normalizePhone("+254712345678"), "254712345678");
+  assert.equal(context.normalizePhone("712345678"), "");
+  assert.equal(context.normalizePhone("2547123456789"), "");
+
+  const apiSource = fs.readFileSync(path.join(__dirname, "..", "api", "mpesa.js"), "utf8");
+  const apiStart = apiSource.indexOf("function normalizeKenyanPhone(");
+  const apiEnd = apiSource.indexOf("\nfunction mpesaTimestamp(", apiStart);
+  assert.ok(apiStart >= 0 && apiEnd > apiStart, "STK phone normalizer exists");
+  vm.runInContext(apiSource.slice(apiStart, apiEnd), context);
+  assert.equal(context.normalizeKenyanPhone("0712 345 678"), "254712345678");
+  assert.equal(context.normalizeKenyanPhone("712345678"), "");
+});
+
 test("phone verification returns the normalized verified phone", async () => {
   const phone = "254712345678";
   let storedTokenHash = "";
@@ -315,7 +339,7 @@ test("staff invitation conflicts return actionable text without exposing Auth de
   });
 });
 
-test("order creation returns the committed order ID without a fallible follow-up read", async () => {
+test("order creation returns the committed order ID without requiring a verified phone", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
   const start = source.indexOf("async function createRemoteOrder(");
   const end = source.indexOf("\nasync function apiPost(", start);
@@ -337,14 +361,15 @@ test("order creation returns the committed order ID without a fallible follow-up
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
   const orderId = await vm.runInContext(
-    'createRemoteOrder([{id: 1}], "254712345678", "Reception", "", true, "device-token")',
+    'createRemoteOrder([{id: 1}], "254712345678", "Reception", "", true)',
     context
   );
 
   assert.equal(orderId, "00000000-0000-4000-8000-000000000002");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "place_barizi_order_with_notifications");
-  assert.equal(calls[0].parameters.p_trusted_device_token, "device-token");
+  assert.equal(calls[0].parameters.p_phone, "254712345678");
+  assert.equal(calls[0].parameters.p_trusted_device_token, null);
 });
 
 test("concurrent checkout clicks create only one order", async () => {
@@ -353,7 +378,7 @@ test("concurrent checkout clicks create only one order", async () => {
   const end = source.indexOf('\ndocument.addEventListener("change"', start);
   assert.ok(start >= 0 && end > start, "order action handler exists");
 
-  let releaseOrder, createCalls = 0;
+  let releaseOrder, createCalls = 0, orderArguments;
   const button = { disabled: false, isConnected: true };
   const elements = new Map([
     ["#ph", { value: "0712345678" }],
@@ -368,11 +393,10 @@ test("concurrent checkout clicks create only one order", async () => {
     sessionUser: () => ({ id: "customer-id", role: "customer" }),
     O: () => undefined,
     $: selector => elements.get(selector),
-    normalizePhone: () => "254712345678",
-    verifiedPhoneNumber: "254712345678",
-    phoneTrustToken: "device-token",
-    createRemoteOrder: () => {
+    normalizePhone: phone => phone === "0712345678" ? "254712345678" : "",
+    createRemoteOrder: (...args) => {
       createCalls++;
+      orderArguments = args;
       return new Promise(resolve => { releaseOrder = resolve; });
     },
     apiPost: async () => ({ message: "STK prompt sent." }),
@@ -388,6 +412,7 @@ test("concurrent checkout clicks create only one order", async () => {
   const firstCheckout = context.act("pay", null, button);
   const secondCheckout = context.act("pay", null, button);
   assert.equal(createCalls, 1);
+  assert.equal(orderArguments[1], "254712345678");
   assert.equal(button.disabled, true);
 
   releaseOrder("00000000-0000-4000-8000-000000000002");
