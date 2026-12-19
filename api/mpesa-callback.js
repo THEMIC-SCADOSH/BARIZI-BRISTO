@@ -46,7 +46,10 @@ async function requestJson(url, options) {
     throw new Error("Safaricom returned an unreadable response.");
   }
   if (!response.ok) {
-    throw new Error(data.errorMessage || data.error || data.ResponseDescription || "Safaricom rejected the request.");
+    const error = new Error(data.errorMessage || data.error || data.ResponseDescription || "Safaricom rejected the request.");
+    error.status = response.status;
+    error.code = data.errorCode || data.code || "";
+    throw error;
   }
   return data;
 }
@@ -73,6 +76,7 @@ async function supabaseRequest(url, serviceRoleKey, options) {
   if (!response.ok) {
     const error = new Error(data.message || data.msg || data.hint || "Supabase request failed.");
     error.status = response.status;
+    error.code = data.code || "";
     throw error;
   }
   return data;
@@ -118,7 +122,10 @@ module.exports = async function handler(request, response) {
   if (!expectedToken || !suppliedToken ||
       Buffer.byteLength(expectedToken) !== Buffer.byteLength(suppliedToken) ||
       !require("node:crypto").timingSafeEqual(Buffer.from(expectedToken), Buffer.from(suppliedToken))) {
-    return respond(response, 403, { error: "Callback authorization failed." });
+    return respond(response, 403, {
+      code: "CALLBACK_AUTH_FAILED",
+      error: "Callback authorization failed."
+    });
   }
 
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -130,18 +137,25 @@ module.exports = async function handler(request, response) {
   const consumerSecret = process.env.MPESA_CONSUMER_SECRET;
   if (!serviceRoleKey || !["sandbox", "production"].includes(environment) ||
       !shortcode || !passkey || !consumerKey || !consumerSecret) {
-    return respond(response, 503, { error: "The M-Pesa callback is not configured." });
+    return respond(response, 503, {
+      code: "CALLBACK_NOT_CONFIGURED",
+      error: "The M-Pesa callback is not configured."
+    });
   }
 
   const payload = parseBody(request);
   const callback = payload && payload.Body && payload.Body.stkCallback;
   const checkoutRequestId = callback && callback.CheckoutRequestID;
   if (!checkoutRequestId || callback.ResultCode === undefined) {
-    return respond(response, 400, { error: "Invalid Safaricom callback payload." });
+    return respond(response, 400, {
+      code: "INVALID_CALLBACK_PAYLOAD",
+      error: "Invalid Safaricom callback payload."
+    });
   }
 
   const resultCode = String(callback.ResultCode);
   let amount = null, phone = null, receiptNumber = null;
+  let reconciliationStep = "validate_payment_details";
   try {
     if (resultCode === "0") {
       const metadata = callback.CallbackMetadata && callback.CallbackMetadata.Item;
@@ -149,12 +163,16 @@ module.exports = async function handler(request, response) {
       phone = normalizeKenyanPhone(callbackItem(metadata, "PhoneNumber"));
       receiptNumber = callbackItem(metadata, "MpesaReceiptNumber");
       if (!Number.isFinite(amount) || !phone || !receiptNumber) {
-        return respond(response, 400, { error: "Successful callback is missing payment details." });
+        return respond(response, 400, {
+          code: "CALLBACK_PAYMENT_DETAILS_MISSING",
+          error: "Successful callback is missing payment details."
+        });
       }
 
       const host = environment === "sandbox"
         ? "https://sandbox.safaricom.co.ke"
         : "https://api.safaricom.co.ke";
+      reconciliationStep = "verify_safaricom_status";
       const token = await mpesaAccessToken(host, consumerKey, consumerSecret);
       const timestamp = mpesaTimestamp();
       const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
@@ -179,6 +197,7 @@ module.exports = async function handler(request, response) {
       }
     }
 
+    reconciliationStep = "update_supabase_payment";
     const result = await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_finish_mpesa_payment`,
       serviceRoleKey, {
         method: "POST",
@@ -198,7 +217,16 @@ module.exports = async function handler(request, response) {
     }
     return respond(response, 200, { ResultCode: 0, ResultDesc: "Callback processed." });
   } catch (error) {
-    console.error("Safaricom callback could not be reconciled.", error);
-    return respond(response, 503, { error: "Callback could not be reconciled; Safaricom may retry." });
+    console.error("Safaricom callback could not be reconciled.", {
+      step: reconciliationStep,
+      checkoutRequestId,
+      status: error.status || null,
+      code: error.code || null,
+      message: error.message || "Unknown callback error."
+    });
+    return respond(response, 503, {
+      code: "PAYMENT_CONFIRMATION_FAILED",
+      error: "Callback could not be reconciled; Safaricom may retry."
+    });
   }
 };

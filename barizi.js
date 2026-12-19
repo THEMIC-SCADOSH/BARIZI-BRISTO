@@ -106,8 +106,35 @@ body:JSON.stringify(payload)
 });
 let result;
 try{result=await response.json()}catch{throw new Error("The server returned an unreadable response.")}
-if(!response.ok)throw new Error(result.error||"The server could not complete this request.");
+if(!response.ok){
+const requestError=new Error(result.error||"The server could not complete this request.");
+requestError.status=response.status;
+requestError.code=result.code||"";
+throw requestError;
+}
 return result;
+}
+function checkoutOrderFailureMessage(error){
+const message=String(error&&error.message||"");
+const code=String(error&&error.code||"");
+const codeLabel=/^[A-Z0-9]+$/.test(code)?` [${code}]`:"";
+if(Number(error&&error.status)===401||/PGRST301|JWT expired|session.*expired/i.test(code+" "+message)){
+return "Supabase authentication failed. Sign out and sign in again. The order was not confirmed and no STK request was started; check Orders & tracking before retrying.";
+}
+if(/^(A payment request is already|Choose |Enter |Only |Sign in is required|The kitchen|The selected account|One or more )/i.test(message)){
+return `Supabase rejected the order: ${message}`;
+}
+return `Supabase could not save or confirm the order${codeLabel}. No STK request was started. Check Orders & tracking before retrying.`;
+}
+function checkoutPaymentFailureMessage(error){
+const code=String(error&&error.code||"");
+const codeLabel=/^[A-Z_]+$/.test(code)?` [${code}]`:"";
+let message=String(error&&error.message||"");
+if(/failed to fetch|networkerror|load failed/i.test(message)){
+message="Barizi could not reach the M-Pesa payment endpoint.";
+}
+if(!message)message="The payment service returned no detail.";
+return `The order was saved, but the STK request failed${codeLabel}: ${message} Check Orders & tracking before retrying; if an STK prompt arrives, do not request another one.`;
 }
 async function loadStaffRiders(){
 const result=await apiPost("/api/staff-provision",{action:"list-riders"});
@@ -561,16 +588,31 @@ if(!S.loc.trim()){toast("Add your delivery location first.");return}
 checkoutInProgress=true;
 if(el)el.disabled=true;
 try{
-const orderId=await createRemoteOrder([...S.cart],paymentPhone,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked);
+let orderId;
+try{
+orderId=await createRemoteOrder([...S.cart],paymentPhone,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked);
+}catch(error){
+console.error("Supabase could not save or confirm the Barizi checkout order.",error);
+toast(checkoutOrderFailureMessage(error));return
+}
 S.cart=[];S.tab="track";saveState();
+let paymentNotice="";
 try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId,stage:"initial"});
-toast(result.message||"Approve the STK prompt on your phone.");
+paymentNotice=result.message||"STK prompt sent. Approve it on your phone.";
+toast(paymentNotice);
 }catch(error){
-console.error("The order was saved but the STK prompt could not be started.",error);
-toast("Your order was saved, but we couldn't start the M-Pesa payment. Check your connection, then try STK again from Orders & tracking. If a prompt arrives later, don't start another request.");
+console.error("Order saved, but the M-Pesa STK request failed.",error);
+paymentNotice=checkoutPaymentFailureMessage(error);
+toast(paymentNotice);
 }
-await loadRemoteState();render();return
+try{
+await loadRemoteState();render();
+}catch(error){
+console.error("Order/payment status could not be refreshed after checkout.",error);
+toast(`${paymentNotice} The order was saved, but its latest status could not be refreshed. Check Orders & tracking before retrying.`);
+}
+return
 }finally{
 checkoutInProgress=false;
 if(el&&el.isConnected)el.disabled=false;
@@ -578,8 +620,14 @@ if(el&&el.isConnected)el.disabled=false;
 }
 if(["initialStk","balanceStk"].includes(a)&&o){
 const stage=a=="initialStk"?"initial":"balance";
+try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId:o.dbId,stage});
-toast(result.message);return
+toast(result.message);
+}catch(error){
+console.error("Could not start the requested M-Pesa STK payment.",error);
+toast(checkoutPaymentFailureMessage(error));
+}
+return
 }
 if(["confirm","prep","pack","dispatch","arrive","deliver","cancel"].includes(a)&&o){
 let action={confirm:"customer_confirm",prep:"start_preparing",pack:"pack",dispatch:"dispatch",arrive:"arrive",deliver:"deliver",cancel:"cancel"}[a];

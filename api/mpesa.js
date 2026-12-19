@@ -26,7 +26,10 @@ async function requestJson(url, options) {
     throw new Error("Safaricom returned an unreadable response.");
   }
   if (!response.ok) {
-    throw new Error(data.errorMessage || data.error || data.ResponseDescription || "Safaricom rejected the request.");
+    const error = new Error(data.errorMessage || data.error || data.ResponseDescription || "Safaricom rejected the request.");
+    error.status = response.status;
+    error.code = data.errorCode || data.code || "";
+    throw error;
   }
   return data;
 }
@@ -104,17 +107,28 @@ module.exports = async function handler(request, response) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const supabaseUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
   if (!serviceRoleKey) {
-    return respond(response, 503, { error: "STK payments are not configured on this deployment." });
+    return respond(response, 503, {
+      code: "STK_NOT_CONFIGURED",
+      error: "STK payments are not configured on this deployment."
+    });
   }
 
   const authorization = request.headers && request.headers.authorization;
   const tokenMatch = authorization && authorization.match(/^Bearer\s+(.+)$/i);
-  if (!tokenMatch) return respond(response, 401, { error: "Sign in before starting an STK payment." });
+  if (!tokenMatch) {
+    return respond(response, 401, {
+      code: "AUTH_REQUIRED",
+      error: "Sign in before starting an STK payment."
+    });
+  }
 
   const body = parseBody(request);
   if (!body || body.action !== "start" || !["initial", "balance"].includes(body.stage) ||
       typeof body.orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.orderId)) {
-    return respond(response, 400, { error: "A valid order and payment stage are required." });
+    return respond(response, 400, {
+      code: "INVALID_PAYMENT_REQUEST",
+      error: "A valid order and payment stage are required."
+    });
   }
 
   const environment = process.env.MPESA_ENVIRONMENT;
@@ -128,7 +142,10 @@ module.exports = async function handler(request, response) {
   if (!["sandbox", "production"].includes(environment) ||
       !["CustomerPayBillOnline", "CustomerBuyGoodsOnline"].includes(transactionType) ||
       !callbackUrl || !callbackToken || !shortcode || !passkey || !consumerKey || !consumerSecret) {
-    return respond(response, 503, { error: "Safaricom Daraja configuration is incomplete." });
+    return respond(response, 503, {
+      code: "STK_CONFIGURATION_INCOMPLETE",
+      error: "Safaricom Daraja configuration is incomplete."
+    });
   }
   const host = environment === "sandbox"
     ? "https://sandbox.safaricom.co.ke"
@@ -137,15 +154,22 @@ module.exports = async function handler(request, response) {
   try {
     callback = new URL(callbackUrl);
   } catch {
-    return respond(response, 503, { error: "The M-Pesa callback URL must be a valid HTTPS URL." });
+    return respond(response, 503, {
+      code: "CALLBACK_URL_INVALID",
+      error: "The M-Pesa callback URL must be a valid HTTPS URL."
+    });
   }
   if (callback.protocol !== "https:" || !callback.hostname) {
-    return respond(response, 503, { error: "The M-Pesa callback URL must be a valid HTTPS URL." });
+    return respond(response, 503, {
+      code: "CALLBACK_URL_INVALID",
+      error: "The M-Pesa callback URL must be a valid HTTPS URL."
+    });
   }
   callback.searchParams.set("token", callbackToken);
 
   let paymentId;
   let stkAccepted = false;
+  let paymentStep = "authenticate_customer";
   try {
     const user = await supabaseRequest(`${supabaseUrl}/auth/v1/user`, serviceRoleKey, {
       method: "GET",
@@ -153,13 +177,20 @@ module.exports = async function handler(request, response) {
     });
     const role = user.app_metadata && user.app_metadata.barizi_role;
     if (body.stage === "initial" && role && role !== "customer") {
-      return respond(response, 403, { error: "Only the ordering customer can start the initial payment." });
+      return respond(response, 403, {
+        code: "ORDERING_CUSTOMER_REQUIRED",
+        error: "Only the ordering customer can start the initial payment."
+      });
     }
     if (body.stage === "balance" &&
         (!user.app_metadata || user.app_metadata.barizi_role !== "rider")) {
-      return respond(response, 403, { error: "Only an assigned rider can request the delivery balance." });
+      return respond(response, 403, {
+        code: "RIDER_ROLE_REQUIRED",
+        error: "Only an assigned rider can request the delivery balance."
+      });
     }
 
+    paymentStep = "create_payment_attempt";
     const rpc = await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_create_mpesa_attempt`, serviceRoleKey, {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceRoleKey}` },
@@ -182,9 +213,11 @@ module.exports = async function handler(request, response) {
       throw new Error("The stored order has invalid STK payment details.");
     }
 
+    paymentStep = "daraja_oauth";
     const token = await accessToken(host, consumerKey, consumerSecret);
     const timestamp = mpesaTimestamp();
     const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
+    paymentStep = "daraja_stk_push";
     const stkResponse = await requestJson(`${host}/mpesa/stkpush/v1/processrequest`, {
       method: "POST",
       headers: {
@@ -212,6 +245,7 @@ module.exports = async function handler(request, response) {
     }
     stkAccepted = true;
 
+    paymentStep = "save_callback_reference";
     await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_attach_mpesa_request`, serviceRoleKey, {
       method: "POST",
       headers: { Authorization: `Bearer ${serviceRoleKey}` },
@@ -229,9 +263,19 @@ module.exports = async function handler(request, response) {
          /payment request is already in progress/i.test(error.message)) ||
         (error.code === "23505" &&
          /barizi_one_pending_payment_per_order_stage/.test(error.message))) {
-      return respond(response, 409, { error: "An STK request is already pending. Check the phone before retrying." });
+      return respond(response, 409, {
+        code: "PAYMENT_ALREADY_PENDING",
+        error: "An STK request is already pending. Check the phone before retrying."
+      });
     }
-    console.error("Could not start Barizi M-Pesa STK payment.", error.message);
+    console.error("Could not start Barizi M-Pesa STK payment.", {
+      step: paymentStep,
+      orderId: body.orderId,
+      paymentId: paymentId || null,
+      status: error.status || null,
+      code: error.code || null,
+      message: error.message || "Unknown payment error."
+    });
     if (paymentId && !stkAccepted) {
       try {
         await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_fail_mpesa_attempt`, serviceRoleKey, {
@@ -248,6 +292,7 @@ module.exports = async function handler(request, response) {
     }
     if (stkAccepted) {
       return respond(response, 503, {
+        code: "CALLBACK_REFERENCE_SAVE_FAILED",
         error: "Safaricom accepted the STK request, but Barizi could not save its callback details. Do not retry yet; ask the restaurant to verify the payment."
       });
     }
@@ -257,6 +302,11 @@ module.exports = async function handler(request, response) {
         ? 400
         : 502;
     return respond(response, status, {
+      code: status === 401
+        ? "AUTH_SESSION_EXPIRED"
+        : status === 400
+          ? "PAYMENT_ATTEMPT_REJECTED"
+          : "STK_START_FAILED",
       error: status === 401
         ? "Your sign-in may have expired. Sign in again."
         : status === 400

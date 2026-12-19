@@ -423,6 +423,71 @@ test("concurrent checkout clicks create only one order", async () => {
   assert.equal(context.S.cart.length, 0);
 });
 
+test("checkout reports whether Supabase save or STK start failed", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const helperStart = source.indexOf("function checkoutOrderFailureMessage(");
+  const helperEnd = source.indexOf("\nasync function loadStaffRiders(", helperStart);
+  const actionStart = source.indexOf("async function act(a,i,el){");
+  const actionEnd = source.indexOf('\ndocument.addEventListener("change"', actionStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, "checkout error helpers exist");
+  assert.ok(actionStart >= 0 && actionEnd > actionStart, "order action handler exists");
+
+  const messages = [];
+  let apiCalls = 0;
+  const elements = new Map([
+    ["#ph", { value: "0712345678" }],
+    ["#loc", { value: "Reception" }],
+    ["#cus", { value: "" }],
+    ["#inAppNotifications", { checked: false }]
+  ]);
+  const context = {
+    S: { cart: [{ id: 1 }], phone: "", loc: "", tab: "cart" },
+    window: {},
+    checkoutInProgress: false,
+    sessionUser: () => ({ id: "customer-id", role: "customer" }),
+    O: () => undefined,
+    $: selector => elements.get(selector),
+    normalizePhone: () => "254712345678",
+    createRemoteOrder: async () => {
+      throw Object.assign(new Error("JWT expired"), { status: 401, code: "PGRST301" });
+    },
+    apiPost: async () => { apiCalls++; },
+    loadRemoteState: async () => {},
+    render() {},
+    saveState() {},
+    toast: message => messages.push(message),
+    console
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(helperStart, helperEnd), context);
+  vm.runInContext(`let checkoutInProgress = false;\n${source.slice(actionStart, actionEnd)}`, context);
+
+  await context.act("pay", null, { disabled: false, isConnected: true });
+  assert.match(messages.pop(), /Supabase authentication failed/);
+  assert.equal(apiCalls, 0);
+
+  context.S.cart = [{ id: 1 }];
+  context.createRemoteOrder = async () => {
+    throw Object.assign(new Error("Supabase unavailable"), { status: 503, code: "NETWORK_ERROR" });
+  };
+  await context.act("pay", null, { disabled: false, isConnected: true });
+  assert.match(messages.pop(), /Supabase could not save or confirm the order/);
+  assert.equal(apiCalls, 0);
+
+  context.S.cart = [{ id: 1 }];
+  context.createRemoteOrder = async () => "order-id";
+  context.apiPost = async () => {
+    apiCalls++;
+    throw Object.assign(new Error("Safaricom could not start the STK request."), {
+      status: 502,
+      code: "STK_START_FAILED"
+    });
+  };
+  await context.act("pay", null, { disabled: false, isConnected: true });
+  assert.match(messages.pop(), /order was saved, but the STK request failed \[STK_START_FAILED\]/);
+  assert.equal(apiCalls, 1);
+});
+
 test("login preserves CAPTCHA errors, explains bad credentials, and requires a session", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "login.html"), "utf8");
   const script = html.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
@@ -1054,6 +1119,49 @@ test("successful Daraja callbacks are queried and reconciled with Supabase", asy
       p_phone: "254712345678",
       p_receipt_number: "QAB1234567"
     });
+  });
+});
+
+test("payment callback failures include a diagnostic category", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async url => {
+    if (url.includes("/oauth/v1/generate")) return jsonResponse(200, { access_token: "daraja-token" });
+    if (url.endsWith("/mpesa/stkpushquery/v1/query")) {
+      return jsonResponse(503, { errorMessage: "Safaricom status query unavailable." });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(mpesaCallback, {
+      method: "POST",
+      query: { token: "test-callback-token" },
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: "ws_CO_failed_reconcile",
+            ResultCode: 0,
+            ResultDesc: "Payment completed.",
+            CallbackMetadata: {
+              Item: [
+                { Name: "Amount", Value: 960 },
+                { Name: "MpesaReceiptNumber", Value: "QAB1234567" },
+                { Name: "PhoneNumber", Value: 254712345678 }
+              ]
+            }
+          }
+        }
+      }
+    });
+
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.payload.code, "PAYMENT_CONFIRMATION_FAILED");
   });
 });
 
