@@ -1,51 +1,19 @@
-const DEFAULT_SUPABASE_URL = "https://epomafzfxamjklingsjp.supabase.co";
+const {
+  getBearerToken,
+  getSupabaseUrl,
+  isUuid,
+  parseBody,
+  respond,
+  supabaseFetch
+} = require("./_lib/helpers");
+
 const ACTIONS = new Set([
-  "start_preparing", "pack", "dispatch", "arrive", "deliver",
+  "start_preparing", "pack", "dispatch", "reassign_rider", "arrive", "deliver",
   "customer_confirm", "cancel", "refund_processed"
 ]);
 
-function respond(response, status, payload) {
-  return response.status(status).json(payload);
-}
-
-function parseBody(request) {
-  if (request.body && typeof request.body === "object") return request.body;
-  if (typeof request.body === "string") {
-    try {
-      return JSON.parse(request.body);
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 async function supabaseRequest(url, serviceRoleKey, options) {
-  const response = await fetch(url, {
-    ...options,
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      apikey: serviceRoleKey,
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
-  });
-  const text = await response.text();
-  let data = {};
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { message: text };
-    }
-  }
-  if (!response.ok) {
-    const error = new Error(data.message || data.msg || data.hint || "Supabase request failed.");
-    error.status = response.status;
-    error.code = data.code;
-    throw error;
-  }
-  return data;
+  return supabaseFetch(url, serviceRoleKey, options);
 }
 
 module.exports = async function handler(request, response) {
@@ -56,20 +24,19 @@ module.exports = async function handler(request, response) {
   }
 
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabaseUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+  const supabaseUrl = getSupabaseUrl();
   if (!serviceRoleKey) {
     return respond(response, 503, { error: "Order workflow is not configured on this deployment." });
   }
-  const authorization = request.headers && request.headers.authorization;
-  const tokenMatch = authorization && authorization.match(/^Bearer\s+(.+)$/i);
-  if (!tokenMatch) return respond(response, 401, { error: "Sign in before updating an order." });
+  const token = getBearerToken(request);
+  if (!token) return respond(response, 401, { error: "Sign in before updating an order." });
+  const tokenMatch = [null, token];
 
   const body = parseBody(request);
-  if (!body || !ACTIONS.has(body.action) ||
-      typeof body.orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.orderId)) {
+  if (!body || !ACTIONS.has(body.action) || !isUuid(body.orderId)) {
     return respond(response, 400, { error: "Choose a valid order transition." });
   }
-  if (body.action === "dispatch" && !/^[0-9a-f-]{36}$/i.test(String(body.riderId || ""))) {
+  if (["dispatch", "reassign_rider"].includes(body.action) && !isUuid(String(body.riderId || ""))) {
     return respond(response, 400, { error: "Assign an active rider before dispatch." });
   }
   if (body.action === "refund_processed" &&
@@ -82,6 +49,7 @@ module.exports = async function handler(request, response) {
       method: "GET",
       headers: { Authorization: `Bearer ${tokenMatch[1]}` }
     });
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : null;
     const order = await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_transition_order`, serviceRoleKey, {
       method: "POST",
       headers: { Authorization: `Bearer ${tokenMatch[1]}` },
@@ -89,7 +57,8 @@ module.exports = async function handler(request, response) {
         p_order_id: body.orderId,
         p_action: body.action,
         p_rider_id: body.riderId || null,
-        p_refund_reference: body.refundReference || null
+        p_refund_reference: body.refundReference || null,
+        p_reason: reason || null
       })
     });
 

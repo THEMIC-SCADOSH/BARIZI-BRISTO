@@ -1,7 +1,7 @@
 :root{--bg:#eef5f2;--card:#fff;--ink:#12262b;--mut:#5b7176;--pri:#0f4c4a;--onpri:#fff;--sun:#f2b84b;--line:#cfdedb;--bad:#b3362f;--ok:#1d7a4f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1a1c;--card:#142a2d;--ink:#e6f1ef;--mut:#92abaa;--pri:#4fb7ae;--onpri:#06201f;--line:#26454a;--bad:#ff8a80;--ok:#6fd6a0}}
 *{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
+body{margin:0;padding-bottom:46px;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
 body::after{
 content:"ART BY THEMIC  /  COPYRIGHT © 2026 THEMIC CLOUD";
 position:fixed;
@@ -66,7 +66,7 @@ main{max-width:980px;margin:0 auto;padding:14px}
 input,select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);max-width:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 .scroll{overflow-x:auto}
-#toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:grid;gap:6px;pointer-events:none;z-index:9}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(46px + env(safe-area-inset-bottom,0px));display:grid;gap:6px;pointer-events:none;z-index:1100}
 #toast div{background:var(--ink);color:var(--bg);padding:9px 12px;border-radius:10px;max-width:520px}
 .chat{height:300px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .customer-advisor-background{padding:clamp(16px,3vw,28px);border-radius:18px;background-color:#eee3cf;background-image:linear-gradient(rgba(255,255,255,.2),rgba(255,255,255,.2)),url("barizi pics/ai-diet-advisor-conversation-background.png");background-position:center;background-size:cover;box-shadow:0 12px 32px rgba(0,0,0,.2)}
@@ -108,3 +108,26 @@ dialog::backdrop{background:rgba(0,0,0,.58)}
 .login-page .turnstile-widget{min-height:65px;margin:12px 0}
 .login-page .turnstile-widget iframe{max-width:100%}
 .login-page .turnstile-message{font-size:13px;margin:8px 0}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:10px 0}
+.stat-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.stat-card small{display:block;color:var(--mut);font-size:12px}
+.stat-card b{font-size:20px}
+.tier-badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;text-transform:uppercase;letter-spacing:.04em}
+.tier-vip{background:#f2b84b;color:#3a2a00}
+.tier-frequent{background:#1d7a4f;color:#fff}
+.tier-regular{background:#0f4c4a;color:#fff}
+.tier-new{background:var(--line);color:var(--ink)}
+.stars{color:#d49400;letter-spacing:1px;font-size:15px;white-space:nowrap}
+.star-select{display:inline-flex;gap:4px;align-items:center}
+.review-card{margin:10px 0;border-left:4px solid var(--pri)}
+.review-card.low{border-left-color:var(--bad)}
+.review-card.deleted{opacity:.65;border-left-style:dashed}
+.timeline{border-left:2px solid var(--line);margin:8px 0 8px 8px;padding-left:14px}
+.timeline-item{position:relative;margin-bottom:10px}
+.timeline-item::before{content:"";position:absolute;left:-20px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--pri)}
+.sub-section{margin-top:16px;padding-top:14px;border-top:2px solid var(--line)}
+.offer-personal{border-left:4px solid var(--sun)}
+dialog.barizi-dialog{width:min(520px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;margin:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}
+textarea{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%;max-width:100%}
+.feedback-ok{color:var(--ok);font-weight:500}
+.feedback-err{color:var(--bad);font-weight:500}

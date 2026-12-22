@@ -12,7 +12,8 @@ menu:[
 {id:7,n:"Fruit platter",t:"ready",p:550,tags:"fruit,fibre,vitamin,light",ok:1,range:"10 min"},
 {id:8,n:"Kenyan tea flask",t:"ready",p:250,tags:"drink,warm",ok:1,range:"10 min"}],
 orders:[],payments:[],notifications:[],alerts:[],
-users:[],
+users:[],staffAccounts:[],customerLedger:[],offersList:[],customerOffers:[],publicReviews:[],adminReviews:[],staffPerformance:[],orderEvents:[],selectedOrderCode:"",
+adminSearch:"",adminTierFilter:"all",selectedCustomerIds:[],reviewFilter:"all",reviewSearch:"",showDeletedReviews:false,auditSearch:"",selectedOfferId:"",
 chat:WELCOME_CHAT.slice(),
 offers:["Sunset Buffet Night: Contact reception for current dates, menu and terms.","Pool-side events: Contact reception for the current schedule and availability.","Weekday lunch packages: Contact reception for today's availability and pricing."],
 services:["Rooms & suites","Conference hall","Spa & massage","Weddings & events","Boat rides"]};
@@ -37,6 +38,8 @@ let remoteRefreshTimer=null;
 let remoteRefreshErrorShown=false;
 let staffRiderLoadErrorShown=false;
 let checkoutInProgress=false;
+let uiFeedback={};
+let schemaExtrasMissing=false;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.length<10||phone.length>13)return "";if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
@@ -52,7 +55,7 @@ if(!saved||typeof saved!=="object"||Array.isArray(saved))return;
 S.cart=Array.isArray(saved.cart)?saved.cart.map(item=>S.menu.find(menu=>String(menu.id)===String(item&&item.id))).filter(Boolean).map(menu=>({...menu})):[];
 S.phone=typeof saved.phone==="string"?saved.phone:"";
 S.loc=typeof saved.loc==="string"?saved.loc:"";
-if(Array.isArray(saved.chat))S.chat=saved.chat.filter(message=>message&&typeof message.t==="string").slice(-50).map(message=>({b:message.b===1?1:0,t:message.t}));
+if(Array.isArray(saved.chat))S.chat=saved.chat.filter(message=>message&&typeof message.t==="string").slice(-50).map(message=>({b:message.b===1?1:0,t:message.t,safeHtml:false}));
 if(saved.advisorProfile&&typeof saved.advisorProfile==="object"&&!Array.isArray(saved.advisorProfile))S.advisorProfile=saved.advisorProfile;
 }catch(error){console.error("Could not load this customer's saved browser data.",error);toast("Saved customer preferences could not be loaded.")}
 }
@@ -63,13 +66,14 @@ catch(error){console.error("Could not save this customer's browser data.",error)
 loadState();
 function mapMenuRow(row){return{id:Number(row.id),n:row.name,t:row.kind,p:Number(row.price),tags:row.tags||"",ok:row.available?1:0,range:row.time_range||""}}
 function mapOrderRow(row){
-return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,paid:Number(row.amount_paid)||0,due:Math.max(0,Number(row.total_amount)-Number(row.amount_paid)),status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",assignedRiderId:row.assigned_rider_id||"",refundStatus:row.refund_status||"not_required",refundReference:row.refund_reference||"",inAppNotificationsEnabled:Boolean(row.in_app_notifications_enabled),createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
+return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(item=>({n:item.item_name,p:Number(item.unit_price),t:item.item_kind||"wait",quantity:Number(item.quantity)})),total:Number(row.total_amount)||0,subtotal:row.subtotal_amount!=null?Number(row.subtotal_amount):Number(row.total_amount)||0,discount:Number(row.discount_amount)||0,paid:Number(row.amount_paid)||0,due:Math.max(0,Number(row.total_amount)-Number(row.amount_paid)),status:row.status,phone:row.phone||"",loc:row.delivery_address||"",custom:row.special_request||"",prog:Number(row.progress)||0,rider:row.rider_name||"",assignedRiderId:row.assigned_rider_id||"",preparedById:row.prepared_by_id||"",preparedByName:row.prepared_by_name||"",preparingStartedAt:row.preparing_started_at||null,packedById:row.packed_by_id||"",packedByName:row.packed_by_name||"",packedAt:row.packed_at||null,dispatchedById:row.dispatched_by_id||"",dispatchedByName:row.dispatched_by_name||"",dispatchedAt:row.dispatched_at||null,arrivedAt:row.arrived_at||null,deliveredAt:row.delivered_at||null,completedAt:row.completed_at||null,cancelledByName:row.cancelled_by_name||"",cancelledAt:row.cancelled_at||null,cancelReason:row.cancel_reason||"",refundStatus:row.refund_status||"not_required",refundReference:row.refund_reference||"",refundProcessedByName:row.refund_processed_by_name||"",inAppNotificationsEnabled:Boolean(row.in_app_notifications_enabled),createdAt:Date.parse(row.created_at),customerUsername:row.customer_id,customerName:row.customer_display_name||"Customer",paymentStatus:row.payment_status||"not_integrated"}
 }
+async function loadOptional(fn,fallback){try{const res=await fn();if(res&&res.error)throw res.error;return res&&res.data!==undefined?res.data:res}catch(err){if(/42P01|42703|PGRST202|PGRST205|does not exist|schema cache/i.test(String(err&&err.code||"")+" "+String(err&&err.message||""))){schemaExtrasMissing=true}else{console.warn("Optional Barizi data query failed.",err)}return fallback}}
 async function loadRemoteState(){
 const results=await Promise.all([
 DB.from("menu_items").select("id,name,kind,price,tags,available,time_range").order("id"),
 DB.from("restaurant_settings").select("kitchen_closed").eq("id",true).single(),
-DB.from("orders").select("id,order_number,customer_id,status,delivery_address,total_amount,created_at,phone,special_request,amount_due_now,balance_due,payment_status,amount_paid,refund_status,refund_reference,in_app_notifications_enabled,assigned_rider_id,customer_display_name,rider_name,progress,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false}),
+DB.from("orders").select("* ,order_items(item_name,item_kind,quantity,unit_price)").order("created_at",{ascending:false}).limit(300),
 DB.from("barizi_notifications").select("id,order_id,event_key,title,message,created_at,read_at").order("created_at",{ascending:false}).limit(50)
 ]);
 for(const result of results)if(result.error)throw result.error;
@@ -77,21 +81,55 @@ S.menu=results[0].data.map(mapMenuRow);
 S.kitchenClosed=Boolean(results[1].data.kitchen_closed);
 S.orders=results[2].data.map(mapOrderRow);
 S.notifications=results[3].data;
+schemaExtrasMissing=false;
 if(["admin","accountant"].includes(AUTH_USER&&AUTH_USER.role)){
-const {data:payments,error}=await DB.from("barizi_mpesa_payments").select("order_id,stage,amount,phone,status,receipt_number,result_description,created_at,completed_at,orders(order_number)").order("created_at",{ascending:false});
+const {data:payments,error}=await DB.from("barizi_mpesa_payments").select("id,order_id,stage,amount,phone,status,receipt_number,result_description,created_at,completed_at,orders(order_number)").order("created_at",{ascending:false}).limit(300);
 if(error)throw error;
 S.payments=payments;
 }else S.payments=[];
+if(AUTH_USER&&AUTH_USER.role==="customer"){
+const [pubRev,myOffers,myReviews]=await Promise.all([
+loadOptional(()=>DB.from("barizi_public_reviews").select("id,order_number,customer_display_name,rider_first_name,rider_rating,service_rating,food_rating,comment,created_at").order("created_at",{ascending:false}).limit(100),[]),
+loadOptional(()=>DB.from("barizi_customer_offers").select("id,offer_id,status,assigned_at,expires_at,redeemed_at,note,barizi_offers(title,description,code,discount_type,discount_value,min_order_amount,valid_until,is_active)").eq("customer_id",AUTH_USER.id).order("assigned_at",{ascending:false}),[]),
+loadOptional(()=>DB.from("barizi_order_reviews").select("id,order_id,order_number,rider_rating,service_rating,food_rating,comment,created_at").eq("customer_id",AUTH_USER.id),[])
+]);
+S.publicReviews=Array.isArray(pubRev)?pubRev:[];
+S.customerOffers=Array.isArray(myOffers)?myOffers:[];
+S.ownReviews=Array.isArray(myReviews)?myReviews:[];
+}else if(AUTH_USER&&AUTH_USER.role==="admin"){
+const [ledger,offers,assignments,reviews,perf,events]=await Promise.all([
+loadOptional(()=>DB.rpc("admin_get_customer_ledger",{p_search:S.adminSearch||"",p_tier:S.adminTierFilter||"all"}),[]),
+loadOptional(()=>DB.from("barizi_offers").select("*").order("created_at",{ascending:false}),[]),
+loadOptional(()=>DB.from("barizi_customer_offers").select("id,offer_id,customer_id,status,assigned_at,expires_at,redeemed_at,note,barizi_offers(title,discount_type,discount_value)").order("assigned_at",{ascending:false}).limit(200),[]),
+loadOptional(()=>DB.from("barizi_order_reviews").select("*").order("created_at",{ascending:false}).limit(300),[]),
+loadOptional(()=>DB.rpc("admin_get_staff_performance"),[]),
+loadOptional(()=>DB.from("barizi_order_events").select("*").order("created_at",{ascending:false}).limit(300),[])
+]);
+S.customerLedger=Array.isArray(ledger)?ledger:[];
+S.offersList=Array.isArray(offers)?offers:[];
+S.customerOffers=Array.isArray(assignments)?assignments:[];
+S.adminReviews=Array.isArray(reviews)?reviews:[];
+S.staffPerformance=Array.isArray(perf)?perf:[];
+S.orderEvents=Array.isArray(events)?events:[];
+try{const acctRes=await apiPost("/api/staff-provision",{action:"list-users"});S.staffAccounts=acctRes.users||[]}catch(err){console.warn("Could not load full account list.",err)}
+}else{
+S.publicReviews=await loadOptional(()=>DB.from("barizi_public_reviews").select("id,order_number,customer_display_name,rider_first_name,rider_rating,service_rating,food_rating,comment,created_at").order("created_at",{ascending:false}).limit(50),[]);
 }
-async function createRemoteOrder(items,phone,loc,custom,notificationsEnabled){
-const {data:orderId,error}=await DB.rpc("place_barizi_order_with_notifications",{
-p_items:items.map(item=>({item_id:item.id,quantity:1})),
+}
+async function createRemoteOrder(items,phone,loc,custom,notificationsEnabled,customerOfferId){
+const grouped=new Map();
+for(const item of items){const id=item.id;grouped.set(id,(grouped.get(id)||0)+1)}
+const pItems=Array.from(grouped.entries()).map(([item_id,quantity])=>({item_id,quantity}));
+const params={
+p_items:pItems,
 p_phone:phone,
 p_delivery_address:loc,
 p_special_request:custom,
 p_in_app_notifications_enabled:notificationsEnabled,
 p_trusted_device_token:null
-});
+};
+if(customerOfferId)params.p_customer_offer_id=customerOfferId;
+const {data:orderId,error}=await DB.rpc("place_barizi_order_with_notifications",params);
 if(error)throw error;
 return orderId;
 }
@@ -188,7 +226,9 @@ render();
 if(!remoteRefreshTimer)remoteRefreshTimer=setInterval(()=>{
 const activeElement=document.activeElement;
 if(document.visibilityState==="hidden"||
-   (PAGE==="customer"&&S.tab==="cart")||
+   (PAGE==="customer"&&(S.tab==="cart"||S.tab==="track"))||
+   (PAGE==="admin"&&S.tab==="users")||
+   (typeof document.querySelector==="function"&&document.querySelector("dialog[open]"))||
    (activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(activeElement.tagName)))return;
 loadRemoteState().then(()=>{
 if(PAGE==="gate"||PAGE==="admin")return loadStaffRidersSafely();
@@ -242,6 +282,21 @@ toast(safeBusinessMessage?message:"We couldn't complete that request. Check your
 loadRemoteState().then(render).catch(loadError=>console.error("Could not reload Barizi data after an action failed.",loadError));
 }
 function nav(user){const n=$("#roles"),canOpenNotifications=user&&["customer","accountant","admin"].includes(user.role),unread=S.notifications.filter(notification=>!notification.read_at).length;n.innerHTML=user?`<span>Signed in as ${esc(user.name)} · ${esc(ROLE_NAMES[PAGE])}</span>${canOpenNotifications?`<button data-a="openNotifications">Notifications${unread?` (${unread})`:""}</button>`:""}<button data-a="logout">Sign out</button>`:"";n.onclick=e=>{const action=e.target.closest("[data-a]");if(!action)return;if(action.dataset.a=="logout"){act("logout").catch(reportActionError);return}if(action.dataset.a=="openNotifications"){S.tab=user.role=="customer"?"track":"notifications";render()}}}
+function starIcons(n){const v=Math.max(0,Math.min(5,Math.round(Number(n)||0)));return `<span class="stars" aria-label="${v} out of 5 stars">${"★".repeat(v)}${"☆".repeat(5-v)}</span>`}
+function fmtDuration(startIso,endIso){if(!startIso||!endIso)return "-";const m=Math.round((Date.parse(endIso)-Date.parse(startIso))/6000)/10;return Number.isFinite(m)&&m>=0?`${m} min`:"-"}
+function csvCell(v){let s=String(v==null?"":v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return `"${s.replace(/"/g,'""')}"`}
+function feedbackHtml(key){const fb=uiFeedback[key];return fb?`<p class="${fb.ok?"feedback-ok":"feedback-err"}" role="${fb.ok?"status":"alert"}">${esc(fb.text)}</p>`:""}
+function offerLabel(offer){if(!offer)return"Offer";return offer.discount_type==="percentage"?`${Math.round(Number(offer.discount_value))}% off`:`${KES(offer.discount_value)} off`}
+function calcOfferDiscount(subtotal,offer){if(!offer||subtotal<Number(offer.min_order_amount||0))return 0;let d=offer.discount_type==="percentage"?Math.round(subtotal*(Number(offer.discount_value)/100)):Math.round(Math.min(Number(offer.discount_value),subtotal));if(subtotal-d<1)d=Math.max(0,subtotal-1);return d}
+function openReasonDialog(title,label,placeholder,confirmLabel,onSubmit){
+let dlg=$("#bariziReasonDialog");if(dlg)dlg.remove();
+dlg=document.createElement("dialog");dlg.id="bariziReasonDialog";dlg.className="barizi-dialog";
+dlg.innerHTML=`<form method="dialog"><h3>${esc(title)}</h3><p><label>${esc(label)}<br><textarea id="bariziReasonInput" rows="3" maxlength="300" placeholder="${esc(placeholder)}"></textarea></label></p><div class="row sp"><button type="button" id="bariziReasonCancel">Cancel</button><button type="submit" class="d">${esc(confirmLabel)}</button></div></form>`;
+document.body.append(dlg);
+dlg.querySelector("#bariziReasonCancel").onclick=()=>dlg.close();
+dlg.querySelector("form").onsubmit=ev=>{ev.preventDefault();const val=dlg.querySelector("#bariziReasonInput").value.trim();dlg.close();onSubmit(val)};
+dlg.showModal();
+}
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
 const O=id=>S.orders.find(o=>o.id==id),st={awaiting_payment:"Waiting for STK payment",placed:"Paid; sent to kitchen",preparing:"Being prepared",packed:"Packed; waiting at gate",enroute:"On the way",arrived:"Rider arrived",delivered:"Delivered; confirm receipt",done:"Completed",cancelled:"Cancelled by kitchen"};
 function notificationPanel(notifications,emptyText){return `<section class="card"><h3>In-app notifications</h3>${notifications.length?notifications.map(notification=>`<article class="card" style="margin:8px 0"><div class="row sp"><b>${esc(notification.title)}</b><span class="tag ${notification.read_at?"":"fast"}">${notification.read_at?"Read":"New"}</span></div><p>${esc(notification.message)}</p><p class="mut">${esc(new Date(notification.created_at).toLocaleString())}</p>${notification.read_at?"":`<button data-a="readNotification" data-i="${esc(notification.id)}">Mark read</button>`}</article>`).join(""):`<p class="mut">${esc(emptyText)}</p>`}</section>`}
@@ -259,68 +314,166 @@ const inviteForm=$("#staffInviteForm");
 if(inviteForm)inviteForm.onsubmit=async ev=>{
 ev.preventDefault();
 const button=inviteForm.querySelector('button[type="submit"]'),message=$("#staffInviteMessage");
-button.disabled=true;message.textContent="Sending invitation...";
+button.disabled=true;message.className="mut";message.textContent="Sending invitation...";
 try{
-const {data,error}=await DB.auth.getSession();
-if(error)throw error;
-if(!data.session)throw new Error("Your session expired. Sign in again.");
-const response=await fetch("/api/staff-provision",{
-method:"POST",
-headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
-body:JSON.stringify({action:"invite",email:$("#staffEmail").value,name:$("#staffName").value,role:$("#staffRole").value})
-});
-const result=await response.json();
-if(!response.ok)throw new Error(result.error||"Could not send the staff invitation.");
-message.textContent=result.message;inviteForm.reset();
+const result=await apiPost("/api/staff-provision",{action:"invite",email:$("#staffEmail").value.trim(),name:$("#staffName").value.trim(),role:$("#staffRole").value});
+uiFeedback.invite={ok:true,text:result.message};
+inviteForm.reset();
+await loadRemoteState();render();
 }catch(error){
 console.error("Could not invite Barizi staff member.",error);
-message.textContent="We couldn't send the invitation. Check the email and your connection, then try again. If it continues, contact the administrator.";
-}finally{button.disabled=false}
+const code=error&&error.code?` [${error.code}]`:"";
+const text=(error&&error.message||"We couldn't send the invitation.")+code;
+uiFeedback.invite={ok:false,text};
+message.className="feedback-err";message.textContent=text;
+}finally{if(button.isConnected)button.disabled=false}
 };
 const resetForm=$("#resetAuthForm");
 if(resetForm)resetForm.onsubmit=async ev=>{
 ev.preventDefault();
 const button=resetForm.querySelector('button[type="submit"]'),message=$("#resetAuthMessage");
-button.disabled=true;message.textContent="Removing other Auth accounts...";
+button.disabled=true;message.className="mut";message.textContent="Removing other Auth accounts...";
 try{
-const {data,error}=await DB.auth.getSession();
-if(error)throw error;
-if(!data.session)throw new Error("Your session expired. Sign in again.");
-const response=await fetch("/api/staff-provision",{
-method:"POST",
-headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
-body:JSON.stringify({action:"reset-auth-users",confirmation:$("#resetAuthConfirmation").value})
-});
-const result=await response.json();
-if(!response.ok)throw new Error(result.error||"Could not reset Auth accounts.");
-message.textContent=result.message;resetForm.reset();
+const result=await apiPost("/api/staff-provision",{action:"reset-auth-users",confirmation:$("#resetAuthConfirmation").value});
+uiFeedback.reset={ok:true,text:result.message};
+resetForm.reset();
+await loadRemoteState();render();
 }catch(error){
 console.error("Could not remove other Barizi Auth accounts.",error);
-const partialDeletion=String(error&&error.message||"").match(/^Deleted \d+ other Auth account\(s\), but another account could not be removed\./);
-message.textContent=partialDeletion?error.message:"We couldn't complete the account reset. Check the current account list before retrying, and contact the owner administrator if the problem continues.";
-}finally{button.disabled=false}
+const text=error&&error.message||"We couldn't complete the account reset.";
+uiFeedback.reset={ok:false,text};
+message.className="feedback-err";message.textContent=text;
+}finally{if(button.isConnected)button.disabled=false}
 };
+const createOfferForm=$("#createOfferForm");
+if(createOfferForm)createOfferForm.onsubmit=async ev=>{
+ev.preventDefault();
+const button=createOfferForm.querySelector('button[type="submit"]');
+button.disabled=true;
+try{
+const validUntilVal=$("#offerValidUntil").value;
+const {error}=await DB.rpc("admin_create_barizi_offer",{
+p_title:$("#offerTitle").value.trim(),
+p_description:$("#offerDesc").value.trim(),
+p_code:$("#offerCode").value.trim()||null,
+p_discount_type:$("#offerType").value,
+p_discount_value:Number($("#offerValue").value),
+p_min_order_amount:Number($("#offerMinOrder").value||0),
+p_valid_until:validUntilVal?new Date(validUntilVal).toISOString():null
+});
+if(error)throw error;
+uiFeedback.offer={ok:true,text:"Offer created. You can now assign it to frequent customers below."};
+createOfferForm.reset();
+await loadRemoteState();render();
+}catch(error){
+console.error("Could not create offer.",error);
+uiFeedback.offer={ok:false,text:error&&error.message||"Could not create offer."};
+render();
+}finally{if(button.isConnected)button.disabled=false}
+};
+const assignOfferForm=$("#assignOfferForm");
+if(assignOfferForm)assignOfferForm.onsubmit=async ev=>{
+ev.preventDefault();
+const offerId=$("#assignOfferSelect").value;
+const note=$("#assignOfferNote").value.trim();
+const expiresVal=$("#assignOfferExpires").value;
+if(!offerId){toast("Choose an offer to assign.");return}
+if(!S.selectedCustomerIds.length){toast("Select at least one customer from the Customer Ledger table above.");return}
+const button=assignOfferForm.querySelector('button[type="submit"]');button.disabled=true;
+try{
+const {data:count,error}=await DB.rpc("admin_assign_offer_to_customers",{
+p_offer_id:offerId,
+p_customer_ids:S.selectedCustomerIds,
+p_expires_at:expiresVal?new Date(expiresVal).toISOString():null,
+p_note:note||null
+});
+if(error)throw error;
+uiFeedback.offer={ok:true,text:`Assigned offer to ${count} customer(s). They will see it in Events & offers and at checkout.`};
+S.selectedCustomerIds=[];
+await loadRemoteState();render();
+}catch(error){
+console.error("Could not assign offer.",error);
+uiFeedback.offer={ok:false,text:error&&error.message||"Could not assign offer."};
+render();
+}finally{if(button.isConnected)button.disabled=false}
+};
+const ledgerSearch=$("#ledgerSearch");
+if(ledgerSearch)ledgerSearch.oninput=()=>{S.adminSearch=ledgerSearch.value};
+const ledgerTier=$("#ledgerTier");
+if(ledgerTier)ledgerTier.onchange=()=>{S.adminTierFilter=ledgerTier.value;loadRemoteState().then(render).catch(reportActionError)};
+const auditSearch=$("#auditSearch");
+if(auditSearch)auditSearch.oninput=()=>{S.auditSearch=auditSearch.value};
+const revSearch=$("#reviewSearch");
+if(revSearch)revSearch.oninput=()=>{S.reviewSearch=revSearch.value};
+const revFilter=$("#reviewFilter");
+if(revFilter)revFilter.onchange=()=>{S.reviewFilter=revFilter.value;render()};
+const revShowDel=$("#showDeletedReviews");
+if(revShowDel)revShowDel.onchange=()=>{S.showDeletedReviews=revShowDel.checked;render()};
+const offerSel=$("#selectedOfferId");
+if(offerSel)offerSel.onchange=()=>{S.selectedOfferId=offerSel.value;render()};
+document.querySelectorAll("[data-pick-customer]").forEach(cb=>{
+cb.onchange=()=>{const cid=cb.dataset.pickCustomer;if(cb.checked){if(!S.selectedCustomerIds.includes(cid))S.selectedCustomerIds.push(cid)}else{S.selectedCustomerIds=S.selectedCustomerIds.filter(x=>x!==cid)}const cnt=$("#selectedCustCount");if(cnt)cnt.textContent=`${S.selectedCustomerIds.length} selected`};
+});
 const c=$("#cin");if(c)c.onkeydown=e=>{if(e.key=="Enter")act("chat").catch(reportActionError)};const l=$(".chat");if(l)l.scrollTop=1e5}
 /* CUSTOMER */
-function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
+function activeCustomerOffers(){const now=Date.now();return (S.customerOffers||[]).filter(co=>co.status==="assigned"&&co.barizi_offers&&co.barizi_offers.is_active&&(!co.expires_at||Date.parse(co.expires_at)>now)&&(!co.barizi_offers.valid_until||Date.parse(co.barizi_offers.valid_until)>now))}
+function vCustReviews(){
+const list=S.publicReviews||[];
+const avg=k=>list.length?(list.reduce((s,r)=>s+(Number(r[k])||0),0)/list.length).toFixed(1):"-";
+const foodList=list.filter(r=>r.food_rating!=null);
+const foodAvg=foodList.length?(foodList.reduce((s,r)=>s+Number(r.food_rating),0)/foodList.length).toFixed(1):"-";
+return `<h2>Customer delivery reviews</h2><p class="mut">Read-only ratings submitted by verified customers after delivery. Only the administrator can moderate or remove reviews.</p>
+<div class="stat-grid"><div class="stat-card"><small>Total reviews</small><b>${list.length}</b></div><div class="stat-card"><small>Avg rider rating</small><b>${avg("rider_rating")} / 5</b></div><div class="stat-card"><small>Avg service rating</small><b>${avg("service_rating")} / 5</b></div><div class="stat-card"><small>Avg food rating</small><b>${foodAvg} / 5</b></div></div>
+${list.length?list.map(r=>`<article class="card review-card ${r.rider_rating<=2||r.service_rating<=2?"low":""}"><div class="row sp"><b>${esc(r.customer_display_name||"Customer")} · Order ${esc(r.order_number)}</b><span class="mut">${esc(new Date(r.created_at).toLocaleString())}</span></div><div class="row" style="margin:6px 0"><span>Rider${r.rider_first_name?` (${esc(r.rider_first_name)})`:""}: ${starIcons(r.rider_rating)}</span><span>Service: ${starIcons(r.service_rating)}</span>${r.food_rating!=null?`<span>Food: ${starIcons(r.food_rating)}</span>`:""}</div>${r.comment?`<p style="margin:4px 0">${esc(r.comment)}</p>`:`<p class="mut" style="margin:4px 0">No written comment.</p>`}</article>`).join(""):`<p class="mut">No customer reviews yet. Rate your next delivery from Orders &amp; tracking!</p>`}`;
+}
+function vCust(){const T=tabs([["menu","Menu"],["cart","My order ("+S.cart.length+")"],["track","Orders & tracking"],["reviews","Reviews"],["chat","Ask the diet assistant"],["offers","Events & offers"],["more","Other services"]]);
 if(S.tab=="menu")return T+`<section class="customer-menu-background">`+(S.kitchenClosed?`<p class="alert">Kitchen is on partial closure. Wait-up dishes may be limited.</p>`:"")+`<h2>Ready now · 10-minute delivery</h2><div class="grid">${S.menu.filter(m=>m.t=="ready").map(card).join("")}</div><h2>Wait-up menu · cooked for you</h2><p class="mut">Orders are sent to the kitchen only after Safaricom confirms the STK payment. Wait-up dishes require 80% upfront and the remaining 20% by STK at delivery.</p><div class="grid">${S.menu.filter(m=>m.t=="wait").map(card).join("")}</div></section>`;
-if(S.tab=="cart"){const tot=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait"),wt=S.cart.filter(c=>c.t=="wait").reduce((s,c)=>s+c.p,0),pay=P(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
-return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${esc(c.n)} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":esc(c.range)}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr><p>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w?`<br>Remaining 20% of wait-up dishes by STK at delivery <b>${KES(wt*.2)}</b>`:""}</p>
+if(S.tab=="cart"){
+const sub=S.cart.reduce((s,c)=>s+c.p,0),w=S.cart.some(c=>c.t=="wait");
+const basePay=Math.round(S.cart.reduce((s,c)=>s+(c.t=="wait"?c.p*.8:c.p),0));
+const eligibleOffers=activeCustomerOffers();
+const chosen=eligibleOffers.find(co=>co.id===S.selectedOfferId)||null;
+const discount=chosen?calcOfferDiscount(sub,chosen.barizi_offers):0;
+const tot=sub-discount;
+const pay=discount>0&&sub>0?Math.min(tot,Math.max(1,Math.round(basePay*(tot/sub)))):basePay;
+const rem=Math.max(0,tot-pay);
+return T+`<section class="customer-order-background">`+(S.cart.length?`<div class="card">${S.cart.map((c,i)=>`<div class="row sp"><span>${esc(c.n)} <span class="tag ${c.t=="ready"?"fast":""}">${c.t=="ready"?"10 min":esc(c.range)}</span></span><span>${KES(c.p)} <button type="button" data-a="rm" data-i="${i}">Remove</button></span></div>`).join("")}<hr>
+${eligibleOffers.length?`<p><label>Apply a personal offer<br><select id="selectedOfferId"><option value="">No offer applied</option>${eligibleOffers.map(co=>{const o=co.barizi_offers;const ok=sub>=Number(o.min_order_amount||0);return `<option value="${esc(co.id)}"${co.id===S.selectedOfferId?" selected":""}${ok?"":" disabled"}>${esc(o.title)} · ${offerLabel(o)}${o.min_order_amount>0?` (min ${KES(o.min_order_amount)})`:""}</option>`}).join("")}</select></label></p>`:""}
+<p>Subtotal <b>${KES(sub)}</b>${discount>0?`<br>Offer discount <b style="color:var(--ok)">-${KES(discount)}</b>`:""}<br>Order total <b>${KES(tot)}</b><br>STK deposit now <b>${KES(pay)}</b>${w&&rem>0?`<br>Remaining balance by STK at delivery <b>${KES(rem)}</b>`:""}</p>
 <label>Kenyan M-Pesa-enabled mobile number for STK<br><input id="ph" type="tel" autocomplete="tel" value="${esc(S.phone)}" placeholder="07XXXXXXXX or +2547XXXXXXXX" required></label>
 <p><label>Delivery location<br><input id="loc" value="${esc(S.loc)}" placeholder="Type your location or use GPS" size="30"></label> <button data-a="gps">Use my GPS</button></p>
 <label>Special request (custom meal goes to chef)<br><input id="cus" size="36" placeholder="e.g. no pepper, less salt"></label>
 <p><label><input id="inAppNotifications" type="checkbox"> Send me in-app notifications about this order’s payment and status changes.</label></p>
 <p class="mut">Notifications appear in Barizi while you are signed in. Safaricom sends an STK prompt to this number; enter your M-Pesa PIN to authorize payment. The kitchen receives an order only after Safaricom confirms payment. No cash or card payments are accepted.</p>
 <button class="p" data-a="pay">Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
-if(S.tab=="track"){const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);return T+notificationPanel(S.notifications,"No in-app updates yet.")+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
+if(S.tab=="track"){
+const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);
+const reviewedOrderIds=new Set((S.ownReviews||[]).map(r=>r.order_id));
+return T+notificationPanel(S.notifications,"No in-app updates yet.")+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";
+const canRate=["delivered","done"].includes(o.status)&&!reviewedOrderIds.has(o.dbId);
+const myReview=(S.ownReviews||[]).find(r=>r.order_id===o.dbId);
+return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>Order ${esc(o.id)}</b><span class="tag ${o.status=="cancelled"?"bad":"ok"}">${st[o.status]||esc(o.status)}</span></div><div class="mut">${o.items.map(i=>esc(i.n)+(i.quantity>1?` ×${i.quantity}`:"")).join(", ")} · ${paymentText} · Paid ${KES(o.paid)}${o.discount>0?` · Discount ${KES(o.discount)}`:""}${o.due?` · Remaining ${KES(o.due)}`:""}</div><div class="mut">Delivering to: ${esc(o.loc||"not set")}</div>
 ${o.status=="awaiting_payment"?`<p>Approve the M-Pesa STK prompt on ${esc(o.phone)}. The kitchen will receive the order after Safaricom confirms payment.</p><button class="p" data-a="initialStk" data-i="${esc(o.id)}">Request STK deposit again</button>`:""}
 ${o.status=="arrived"&&o.due?`<p>Your rider has arrived. Pay the remaining balance using the STK prompt sent by the rider.</p>`:""}
 ${o.refundStatus=="manual_review"?`<p class="alert">Accounts is reviewing the M-Pesa refund. Refunds are not automatic.</p>`:""}
 ${o.refundStatus=="processed"?`<p>Refund reference: ${esc(o.refundReference)}</p>`:""}
 ${o.status=="enroute"||o.status=="arrived"?`<p class="mut">Rider: ${esc(o.rider)} · Delivery status updates refresh automatically.</p>`:o.status=="packed"?`<p class="mut">Your paid order is packed and waiting at the gate.</p>`:""}
-${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${esc(o.id)}">I received my order</button>`:""}</div>`}).join(""):`<p>No orders yet.</p>`)+`</section>`}
-if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
-if(S.tab=="offers")return T+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map((offer,i)=>{const visual=OFFER_VISUALS[i];if(!visual)return `<div class="card">${esc(offer)}</div>`;const details=String(offer).replace(/^[^,:]+[:,]\s*/,"");return `<article class="card offer-card"><h3>${visual.title}</h3><img src="${visual.image}" alt="${visual.alt}"><p>${esc(details)}</p></article>`}).join("")}</div>`;
+${o.status=="delivered"?`<button class="p" data-a="confirm" data-i="${esc(o.id)}">I received my order</button>`:""}
+${myReview?`<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="tag ok">Reviewed · ${esc(o.id)}</span> Rider: ${starIcons(myReview.rider_rating)} · Service: ${starIcons(myReview.service_rating)}${myReview.food_rating!=null?` · Food: ${starIcons(myReview.food_rating)}`:""}${myReview.comment?`<p class="mut" style="margin:4px 0">${esc(myReview.comment)}</p>`:""}</div>`:""}
+${canRate?`<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><h4>Rate your delivery &amp; service (Order ${esc(o.id)})</h4><p class="mut">Your feedback is linked to order code ${esc(o.id)} to help us improve rider and kitchen quality. Reviews appear on the Reviews page and can only be deleted by an administrator.</p>
+<div class="row" style="margin:6px 0">
+<label>Rider rating<br><select id="revRider_${esc(o.dbId)}"><option value="5">5 ★ Excellent</option><option value="4">4 ★ Good</option><option value="3">3 ★ Okay</option><option value="2">2 ★ Poor</option><option value="1">1 ★ Very poor</option></select></label>
+<label>Service rating<br><select id="revService_${esc(o.dbId)}"><option value="5">5 ★ Excellent</option><option value="4">4 ★ Good</option><option value="3">3 ★ Okay</option><option value="2">2 ★ Poor</option><option value="1">1 ★ Very poor</option></select></label>
+<label>Food rating (optional)<br><select id="revFood_${esc(o.dbId)}"><option value="">Skip</option><option value="5">5 ★ Excellent</option><option value="4">4 ★ Good</option><option value="3">3 ★ Okay</option><option value="2">2 ★ Poor</option><option value="1">1 ★ Very poor</option></select></label>
+</div>
+<p><label>Comment (optional)<br><textarea id="revComment_${esc(o.dbId)}" rows="2" maxlength="1000" placeholder="Share how your food and delivery were..."></textarea></label></p>
+<button class="p" type="button" data-a="submitReview" data-i="${esc(o.id)}">Submit review</button></div>`:""}
+</div>`}).join(""):`<p>No orders yet.</p>`)+`</section>`}
+if(S.tab=="reviews")return T+vCustReviews();
+if(S.tab=="chat")return T+`<section class="customer-advisor-background"><div class="chat">${S.chat.map(m=>`<div class="m ${m.b?"b":"u"}">${m.b&&m.safeHtml?m.t:esc(m.t)}</div>`).join("")}</div><div class="row" style="margin-top:8px"><input id="cin" placeholder="Ask about the menu, a price, or your order status" style="flex:1"><button class="p" data-a="chat">Send</button></div><p class="mut">I can check this app’s current menu, prices, availability, preparation times and your own order status. Your preferences are saved in this browser profile. Allergy ingredients and cross-contact are not verified here; please check with the chef. I don’t provide medical advice.</p></section>`;
+if(S.tab=="offers"){
+const personal=S.customerOffers||[];
+return T+(personal.length?`<h2>My personal offers</h2><div class="grid" style="margin-bottom:16px">${personal.map(co=>{const o=co.barizi_offers||{};return `<article class="card offer-personal"><div class="row sp"><b>${esc(o.title||"Offer")}</b><span class="tag ${co.status==="assigned"?"ok":""}">${esc(co.status)}</span></div><p style="margin:6px 0"><b>${offerLabel(o)}</b>${o.min_order_amount>0?` on orders ≥ ${KES(o.min_order_amount)}`:""}</p>${o.description?`<p class="mut">${esc(o.description)}</p>`:""}${co.note?`<p class="mut">Note: ${esc(co.note)}</p>`:""}${co.expires_at?`<p class="mut">Expires: ${esc(new Date(co.expires_at).toLocaleDateString())}</p>`:""}${co.status==="assigned"?`<p class="mut">Apply it from <b>My order</b> at checkout.</p>`:""}</article>`}).join("")}</div>`:"")+`<h2>Events &amp; offers</h2><div class="grid">${S.offers.map((offer,i)=>{const visual=OFFER_VISUALS[i];if(!visual)return `<div class="card">${esc(offer)}</div>`;const details=String(offer).replace(/^[^,:]+[:,]\s*/,"");return `<article class="card offer-card"><h3>${visual.title}</h3><img src="${visual.image}" alt="${visual.alt}"><p>${esc(details)}</p></article>`}).join("")}</div>`}
 return T+`<h2>More from Barizi Bristo</h2><div class="grid">${S.services.map((service,i)=>{const visual=SERVICE_VISUALS[i];if(!visual)return `<div class="card"><b>${esc(service)}</b><p class="mut">Contact reception directly to enquire or book.</p></div>`;return `<article class="card offer-card service-card"><h3>${esc(service)}</h3><img src="${visual.image}" alt="${visual.alt}"><div class="service-card-details"><p class="mut">Contact reception directly to enquire or book.</p></div></article>`}).join("")}</div>`}
 function card(m){const off=!m.ok||(S.kitchenClosed&&m.t=="wait");return `<div class="card"><div class="row sp"><b>${esc(m.n)}</b><span class="price">${KES(m.p)}</span></div><div>${m.tags.split(",").map(t=>`<span class="tag">${esc(t)}</span>`).join("")}</div><div class="row sp" style="margin-top:6px"><span class="tag ${m.t=="ready"?"fast":""}">${m.t=="ready"?"Ready · 10 min":"Cooked in "+esc(m.range)}</span>${off?`<span class="tag bad">Unavailable</span>`:`<button data-a="add" data-i="${m.id}">Add</button>`}</div></div>`}
 /* CHAT BOT: rule-based, food and diet only */
@@ -472,7 +625,7 @@ const wantsRecommendation=/\b(recommend|suggest|what|which|show|find|order|want|
 if(profileUpdated){
 saveState();
 if(!wantsRecommendation){
-const details=[p.diet!="none"?p.diet:null,p.allergies.length?"allergy flag(s): "+p.allergies.join(", "):null,p.likes.length?"preferences: "+p.likes.join(", "):null,p.dislikes.length?"avoid: "+p.dislikes.join(", "):null,p.budget?"budget under "+KES(p.budget):null].filter(Boolean);
+const details=[p.diet!="none"?esc(p.diet):null,p.allergies.length?"allergy flag(s): "+p.allergies.map(esc).join(", "):null,p.likes.length?"preferences: "+p.likes.map(esc).join(", "):null,p.dislikes.length?"avoid: "+p.dislikes.map(esc).join(", "):null,p.budget?"budget under "+KES(p.budget):null].filter(Boolean);
 return "Got it. I’ll use "+details.join("; ")+". Allergies and ingredient cross-contact are not verified in the menu, so the chef must confirm those before you order.";
 }
 }
@@ -516,51 +669,181 @@ return `Based on the available menu and your preferences, here are options:<br>$
 /* CHEF */
 function vChef(){const T=tabs([["orders","Orders"],["menu","Menu & availability"]]),queue=S.orders.filter(o=>["placed","preparing"].includes(o.status)&&["partial","received"].includes(o.paymentStatus));
 if(S.tab=="menu")return T+`<label class="row"><input type="checkbox" data-a="kc" ${S.kitchenClosed?"checked":""}> Kitchen partial closure (hides wait-up menu from customers)</label><div class="scroll"><table><tr><th>Dish</th><th>Type</th><th>Time range</th><th>Available</th></tr>${S.menu.map(m=>`<tr><td>${esc(m.n)}</td><td>${esc(m.t)}</td><td><input size="9" value="${esc(m.range)}" data-a="rng" data-i="${m.id}"></td><td><input type="checkbox" ${m.ok?"checked":""} data-a="av" data-i="${m.id}"></td></tr>`).join("")}</table></div>`;
-return T+(queue.length?queue.map(o=>`<div class="card" style="margin:10px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)).join(", ")}${o.custom?" · NOTE: "+esc(o.custom):""}</div><p class="mut">Payment confirmed · ${KES(o.paid)} received${o.due?` · ${KES(o.due)} remains due by STK at delivery`:""}</p><div class="row" style="margin-top:6px">
+return T+(queue.length?queue.map(o=>`<div class="card" style="margin:10px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${st[o.status]}</span></div><div class="mut">${o.items.map(i=>esc(i.n)+(i.quantity>1?` ×${i.quantity}`:"")).join(", ")}${o.custom?" · NOTE: "+esc(o.custom):""}</div><p class="mut">Payment confirmed · ${KES(o.paid)} received${o.due?` · ${KES(o.due)} remains due by STK at delivery`:""}${o.preparedByName?` · Started by ${esc(o.preparedByName)}`:""}</p><div class="row" style="margin-top:6px">
 ${o.status=="placed"?`<button class="p" data-a="prep" data-i="${esc(o.id)}">Start preparing</button>`:""}
 ${o.status=="preparing"?`<button class="p" data-a="pack" data-i="${esc(o.id)}">Pack &amp; send to gate</button>`:""}
 ${["placed","preparing"].includes(o.status)?`<button class="d" data-a="cancel" data-i="${esc(o.id)}">Cancel order</button>`:""}</div></div>`).join(""):`<p>No paid orders are waiting for the kitchen.</p>`)}
 /* GATE */
-function vGate(){const l=S.orders.filter(o=>o.status=="packed");return `<h2>Gate dispatch</h2><p class="mut">Assign an active Supabase rider account to each packed, paid order. Only that authenticated rider can update its delivery.</p>${l.length?l.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p class="mut">STK payment confirmed · ${KES(o.paid)} received${o.due?` · balance ${KES(o.due)} due at delivery`:""}</p><div class="row" style="margin-top:6px"><select id="rd${esc(o.dbId)}" required><option value="">Choose an active rider</option>${S.staffRiders.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${esc(r.email)}</option>`).join("")}</select><button class="p" data-a="dispatch" data-i="${esc(o.id)}"${S.staffRiders.length?"":" disabled"}>Assign &amp; dispatch</button></div></div>`).join(""):`<p>Nothing waiting at the gate.</p>`}${S.staffRiders.length?"":`<p class="alert">No active rider accounts are available. An administrator must invite a staff member with the rider role.</p>`}`}
+function vGate(){const l=S.orders.filter(o=>o.status=="packed"),active=S.orders.filter(o=>["enroute","arrived"].includes(o.status));return `<h2>Gate dispatch</h2><p class="mut">Assign an active Supabase rider account to each packed, paid order. Only that authenticated rider can update its delivery.</p>${l.length?l.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)+(i.quantity>1?` ×${i.quantity}`:"")).join(", ")}<p class="mut">STK payment confirmed · ${KES(o.paid)} received${o.due?` · balance ${KES(o.due)} due at delivery`:""}${o.packedByName?` · Packed by ${esc(o.packedByName)}`:""}</p><div class="row" style="margin-top:6px"><select id="rd${esc(o.dbId)}" required><option value="">Choose an active rider</option>${S.staffRiders.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${esc(r.email)}</option>`).join("")}</select><button class="p" data-a="dispatch" data-i="${esc(o.id)}"${S.staffRiders.length?"":" disabled"}>Assign &amp; dispatch</button></div></div>`).join(""):`<p>Nothing waiting at the gate.</p>`}${active.length&&S.staffRiders.length?`<div class="sub-section"><h3>Active deliveries (reassign if needed)</h3>${active.map(o=>`<div class="card" style="margin:8px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${esc(st[o.status]||o.status)}</span></div><p class="mut">Current rider: ${esc(o.rider||"Unassigned")} · Destination: ${esc(o.loc||"-")}</p><div class="row"><select id="rr${esc(o.dbId)}">${S.staffRiders.map(r=>`<option value="${esc(r.id)}"${r.id===o.assignedRiderId?" selected":""}>${esc(r.name)}</option>`).join("")}</select><button type="button" data-a="reassignRider" data-i="${esc(o.id)}">Reassign rider</button></div></div>`).join("")}</div>`:""}${S.staffRiders.length?"":`<p class="alert">No active rider accounts are available. An administrator must assign or invite a staff member with the rider role.</p>`}`}
 /* RIDER */
 function vRider(){const user=sessionUser(),jobs=S.orders.filter(o=>o.assignedRiderId==user.id&&["enroute","arrived"].includes(o.status));return `<h2>Rider app · ${esc(user.name)}</h2><p class="mut">Only orders assigned to your authenticated rider account appear here.</p><h3>My deliveries</h3>${jobs.length?jobs.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p>${esc(o.loc||"Customer location")} · ${st[o.status]}</p><p class="mut">STK paid ${KES(o.paid)}${o.due?` · remaining ${KES(o.due)}`:""}</p>${o.status=="enroute"?`<button class="p" data-a="arrive" data-i="${esc(o.id)}">Mark arrival at customer</button>`:""}${o.status=="arrived"&&o.paymentStatus=="partial"?`<button class="p" data-a="balanceStk" data-i="${esc(o.id)}">Request remaining STK payment</button>`:""}${o.status=="arrived"&&o.paymentStatus=="received"?`<button class="p" data-a="deliver" data-i="${esc(o.id)}">Confirm paid handoff</button>`:""}</div>`).join(""):`<p>No deliveries are assigned to your account.</p>`}`}
 /* ACCOUNTANT */
 function vAcc(){const T=tabs([["ledger","Ledger"],["rev","Reversals"],["notifications","Notifications"],["ai","AI fraud watch"]]);
 if(S.tab=="rev"){const refunds=S.orders.filter(o=>o.refundStatus=="manual_review");return T+(refunds.length?`<p class="mut">Issue the customer refund through your Safaricom business channel first, then record its M-Pesa receipt below. Refunds are not automatic.</p><table><tr><th>Order</th><th>Customer</th><th>Refund review</th><th>Action</th></tr>${refunds.map(o=>`<tr><td>${esc(o.id)}</td><td>${esc(o.customerName)}</td><td>${KES(o.paid)} received</td><td><button class="p" data-a="refundProcessed" data-i="${esc(o.id)}">Record processed refund</button></td></tr>`).join("")}</table>`:`<p>No refunds are awaiting accounts review.</p>`)};
 if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment notifications yet.");
-if(S.tab=="ai"){const f=checkFraud();return T+`<h2>Order activity review</h2><p class="mut">Simple review flags only: large paid orders and repeated verified-phone activity. These are not an automated fraud determination.</p>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):`<p>No activity flags detected.</p>`}`}
+if(S.tab=="ai"){const f=checkFraud();return T+`<h2>Order activity review</h2><p class="mut">Simple review flags only: large paid orders and repeated verified-phone activity. These are not an automated fraud determination.</p>${f.length?f.map(x=>`<div class="alert"><b>${esc(x[0])}</b>: ${esc(x[1])}</div>`).join(""):`<p>No activity flags detected.</p>`}`}
 const successful=S.payments.filter(p=>p.status=="succeeded"),total=successful.reduce((sum,p)=>sum+Number(p.amount),0),pending=S.payments.filter(p=>p.status=="pending").length;
-return T+`<div class="row"><div class="card">Confirmed M-Pesa receipts <b>${KES(total)}</b></div><div class="card">Successful transactions <b>${successful.length}</b></div><div class="card">Pending STK requests <b>${pending}</b></div></div>${mpesaPaymentsTable(S.payments)}`}
+return T+`<div class="row"><div class="card">Confirmed M-Pesa receipts <b>${KES(total)}</b></div><div class="card">Successful transactions <b>${successful.length}</b></div><div class="card">Pending STK requests <b>${pending}</b></div></div>${mpesaPaymentsTable(S.payments,true)}`}
 /* ADMIN */
-function mpesaPaymentsTable(payments){return payments.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Order</th><th>Stage</th><th>Phone</th><th>Amount</th><th>M-Pesa receipt</th><th>Status</th><th>Provider result</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${p.completed_at?esc(new Date(p.completed_at).toLocaleString()):esc(new Date(p.created_at).toLocaleString())}</td><td>${esc(p.orders&&p.orders.order_number||p.order_id)}</td><td>${esc(p.stage)}</td><td>${esc(p.phone)}</td><td>${KES(p.amount)}</td><td>${esc(p.receipt_number||"-")}</td><td>${esc(p.status)}</td><td>${esc(p.result_description||"-")}</td></tr>`).join("")}</tbody></table></div>`:`<p>No M-Pesa attempts have been recorded.</p>`}
-function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["riders","Riders"],["q","Advisor activity"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
-if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments)}`;
-if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment notifications yet.");
-if(S.tab=="users")return T+`<div class="card">
-<h2>Staff accounts</h2>
-<p>Invite staff through Supabase Auth. They set their own passwords; roles are assigned securely by the server.</p>
+function mpesaPaymentsTable(payments,canReconcile){return payments.length?`<div class="scroll"><table><thead><tr><th>Time</th><th>Order</th><th>Stage</th><th>Phone</th><th>Amount</th><th>M-Pesa receipt</th><th>Status</th><th>Provider result</th>${canReconcile?"<th>Action</th>":""}</tr></thead><tbody>${payments.map(p=>`<tr><td>${p.completed_at?esc(new Date(p.completed_at).toLocaleString()):esc(new Date(p.created_at).toLocaleString())}</td><td>${esc(p.orders&&p.orders.order_number||p.order_id)}</td><td>${esc(p.stage)}</td><td>${esc(p.phone)}</td><td>${KES(p.amount)}</td><td>${esc(p.receipt_number||"-")}</td><td>${esc(p.status)}</td><td>${esc(p.result_description||"-")}</td>${canReconcile?`<td>${["pending","initiating"].includes(p.status)&&p.id?`<button type="button" data-a="reconcilePayment" data-i="${esc(p.id)}">Reconcile</button>`:"-"}</td>`:""}</tr>`).join("")}</tbody></table></div>`:`<p>No M-Pesa attempts have been recorded.</p>`}
+function vAdminUsers(){
+const accts=S.staffAccounts||[];
+const pending=accts.filter(a=>a.pendingRole);
+return `<div class="card">
+<h2>Accounts &amp; role assignment</h2>
+<p class="mut">Promote or change the role of any existing account directly below. Users may need to sign out and back in to refresh their dashboard permissions.</p>
+${feedbackHtml("role")}
+<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Status</th><th>Assign role</th></tr></thead><tbody>
+${accts.length?accts.map(a=>`<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td><span class="tag ${a.role==="customer"?"":"ok"}">${esc(ROLE_NAMES[a.role]||a.role)}</span>${a.pendingRole?` <span class="tag fast">Pending: ${esc(a.pendingRole)}</span>`:""}</td><td>${a.emailConfirmed?"Verified":"Unverified"}</td><td><div class="row"><select id="roleSel_${esc(a.id)}">${Object.entries(ROLE_NAMES).map(([k,label])=>`<option value="${esc(k)}"${a.role===k?" selected":""}>${esc(label)}</option>`).join("")}</select><button type="button" class="p" data-a="assignRole" data-i="${esc(a.id)}">Save</button>${a.pendingRole?`<button type="button" class="d" data-a="cancelInvite" data-i="${esc(a.id)}">Cancel invite</button>`:""}</div></td></tr>`).join(""):`<tr><td colspan="5" class="mut">Could not load account list. Ensure SUPABASE_SERVICE_ROLE_KEY is configured in Vercel and click Refresh.</td></tr>`}
+</tbody></table></div>
+<p style="margin-top:8px"><button type="button" data-a="refreshAdminUsers">Refresh accounts</button></p>
+<hr>
+<h3>Invite new staff member</h3>
+<p class="mut">Use this for someone who does <b>not</b> have a Barizi account yet. If they already registered as a customer, assign their role in the table above.</p>
 <form id="staffInviteForm">
 <label>Staff name<br><input id="staffName" maxlength="80" autocomplete="name" required></label>
-<p>
-<label>Staff email<br><input id="staffEmail" type="email" autocomplete="email" maxlength="254" required></label>
-</p>
+<p><label>Staff email<br><input id="staffEmail" type="email" autocomplete="email" maxlength="254" required></label></p>
 <p><label>Role<br><select id="staffRole" required><option value="chef">Chef / Kitchen</option><option value="gate">Gate</option><option value="rider">Rider</option><option value="accountant">Accountant</option><option value="admin">Admin</option></select></label></p>
 <button class="p" type="submit">Send invitation</button>
 </form>
-<p id="staffInviteMessage" role="status" aria-live="polite"></p>
-<p class="mut">Roles activate only after the invitee accepts the email, creates a password, and signs in. Self-registration always creates a customer account.</p>
+<p id="staffInviteMessage" role="status" aria-live="polite" class="${uiFeedback.invite?(uiFeedback.invite.ok?"feedback-ok":"feedback-err"):""}">${uiFeedback.invite?esc(uiFeedback.invite.text):""}</p>
+${pending.length?`<p class="mut">${pending.length} pending staff invitation(s) awaiting acceptance.</p>`:""}
 <hr>
 <h3>Remove other sign-in accounts</h3>
-<p class="alert">This removes every Supabase Auth account except the allowlisted owner and deletes the associated profiles. Order records and items are retained, with customer access detached. Menu items and settings are unchanged. This action cannot be undone.</p>
+<p class="alert">Disabled in production by default (requires <code>BARIZI_ALLOW_DESTRUCTIVE_RESET=true</code>). Removes every Auth account except the allowlisted owner. Cannot be undone.</p>
 <form id="resetAuthForm">
 <label>Type <code>DELETE OTHER AUTH USERS</code> to confirm<br><input id="resetAuthConfirmation" autocomplete="off" required></label>
 <p><button class="d" type="submit">Remove other Auth accounts</button></p>
 </form>
-<p id="resetAuthMessage" role="status" aria-live="polite"></p>
+<p id="resetAuthMessage" role="status" aria-live="polite" class="${uiFeedback.reset?(uiFeedback.reset.ok?"feedback-ok":"feedback-err"):""}">${uiFeedback.reset?esc(uiFeedback.reset.text):""}</p>
 </div>`;
-if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real invited Supabase Auth accounts with the active rider role.</p>`;
-if(S.tab=="q")return T+`<p class="alert">Advisor questions are not delivered to staff. This page does not provide a shared customer-support inbox.</p>`;
-const f=checkFraud();return T+`<div class="row"><div class="card">Orders <b>${S.orders.length}</b></div><div class="card">Active <b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="card">Cancelled <b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="card">Alerts <b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${x[0]}</b>: ${x[1]}</div>`).join(""):"<p>All clear.</p>"}`}
+}
+function vAdminCustomers(){
+const ledger=S.customerLedger||[];
+const offers=S.offersList||[];
+const activeOffers=offers.filter(o=>o.is_active);
+const assignments=S.customerOffers||[];
+const nameById=new Map(ledger.map(c=>[c.customer_id,c.display_name||c.email||"Customer"]));
+const tierClass=t=>t==="VIP"?"tier-vip":t==="Frequent"?"tier-frequent":t==="Regular"?"tier-regular":"tier-new";
+const freqCount=ledger.filter(c=>c.tier==="Frequent"||c.tier==="VIP").length;
+return `<h2>Customer ledger</h2>
+${schemaExtrasMissing?`<p class="alert">Apply migration <code>20261222202500_admin_audit_ledger_offers_reviews.sql</code> in Supabase to enable the customer ledger and offers tables.</p>`:""}
+<div class="stat-grid"><div class="stat-card"><small>Customers</small><b>${ledger.length}</b></div><div class="stat-card"><small>Frequent &amp; VIP</small><b>${freqCount}</b></div><div class="stat-card"><small>Offer templates</small><b>${activeOffers.length}</b></div><div class="stat-card"><small>Assigned offers</small><b>${assignments.filter(a=>a.status==="assigned").length}</b></div></div>
+<div class="row" style="margin-bottom:10px">
+<input id="ledgerSearch" placeholder="Search name, email or phone" value="${esc(S.adminSearch)}">
+<select id="ledgerTier"><option value="all"${S.adminTierFilter==="all"?" selected":""}>All tiers</option><option value="frequent_plus"${S.adminTierFilter==="frequent_plus"?" selected":""}>Frequent &amp; VIP</option><option value="VIP"${S.adminTierFilter==="VIP"?" selected":""}>VIP</option><option value="Frequent"${S.adminTierFilter==="Frequent"?" selected":""}>Frequent</option><option value="Regular"${S.adminTierFilter==="Regular"?" selected":""}>Regular</option><option value="New"${S.adminTierFilter==="New"?" selected":""}>New</option></select>
+<button type="button" class="p" data-a="filterLedger">Search</button>
+<button type="button" data-a="exportLedgerCsv">Export CSV</button>
+</div>
+<div class="scroll"><table><thead><tr><th>Pick</th><th>Customer</th><th>Email / Phone</th><th>Tier</th><th>Orders (Paid/Cancel)</th><th>Total spent</th><th>Avg order</th><th>Last order</th><th>Offers</th></tr></thead><tbody>
+${ledger.length?ledger.map(c=>`<tr><td><input type="checkbox" data-pick-customer="${esc(c.customer_id)}"${S.selectedCustomerIds.includes(c.customer_id)?" checked":""}></td><td><b>${esc(c.display_name)}</b></td><td>${esc(c.email)}${c.last_phone?`<br><span class="mut">${esc(c.last_phone)}</span>`:""}</td><td><span class="tier-badge ${tierClass(c.tier)}">${esc(c.tier)}</span></td><td>${c.total_orders} (${c.paid_orders} / ${c.cancelled_orders})</td><td>${KES(c.total_spent)}</td><td>${KES(c.avg_order_value)}</td><td>${c.last_order_at?esc(new Date(c.last_order_at).toLocaleDateString()):"-"}</td><td>${c.active_offers_count} active · ${c.redeemed_offers_count} used</td></tr>`).join(""):`<tr><td colspan="9" class="mut">No matching customers found.</td></tr>`}
+</tbody></table></div>
+<div class="sub-section">
+<h3>Assign offers to frequent customers</h3>
+<p class="mut">Create an offer template, then check one or more customers in the ledger above and assign it. Assigned offers notify the customer in-app and can be applied once at checkout.</p>
+${feedbackHtml("offer")}
+<div class="grid">
+<div class="card">
+<h4>1. Create offer template</h4>
+<form id="createOfferForm">
+<p><label>Offer title<br><input id="offerTitle" maxlength="100" placeholder="e.g. VIP 15% Loyalty Reward" required></label></p>
+<p><label>Description<br><input id="offerDesc" maxlength="500" placeholder="Short message for the customer"></label></p>
+<div class="row"><label>Type<br><select id="offerType"><option value="percentage">% Off</option><option value="fixed_kes">Fixed KES Off</option></select></label><label>Value<br><input id="offerValue" type="number" min="1" step="1" required style="width:100px"></label></div>
+<div class="row" style="margin-top:8px"><label>Min order (KES)<br><input id="offerMinOrder" type="number" min="0" step="1" value="0" style="width:120px"></label><label>Code (optional)<br><input id="offerCode" maxlength="20" placeholder="VIP15" style="width:120px"></label></div>
+<p><label>Valid until (optional)<br><input id="offerValidUntil" type="datetime-local"></label></p>
+<button class="p" type="submit">Create offer</button>
+</form>
+</div>
+<div class="card">
+<h4>2. Assign offer to selected customers (<span id="selectedCustCount">${S.selectedCustomerIds.length} selected</span>)</h4>
+<form id="assignOfferForm">
+<p><label>Choose active offer<br><select id="assignOfferSelect" required><option value="">Select offer...</option>${activeOffers.map(o=>`<option value="${esc(o.id)}">${esc(o.title)} · ${offerLabel(o)}</option>`).join("")}</select></label></p>
+<p><label>Personal note (optional)<br><input id="assignOfferNote" maxlength="300" placeholder="Thank you for being a loyal guest!"></label></p>
+<p><label>Custom expiry (optional)<br><input id="assignOfferExpires" type="datetime-local"></label></p>
+<button class="p" type="submit">Assign to selected customers</button>
+</form>
+<p style="margin-top:10px"><button type="button" data-a="selectFrequentCustomers">Select all Frequent &amp; VIP</button></p>
+</div>
+</div>
+<h4 style="margin-top:14px">Assigned offers log</h4>
+<div class="scroll"><table><thead><tr><th>Customer</th><th>Offer</th><th>Status</th><th>Assigned</th><th>Expires</th><th>Action</th></tr></thead><tbody>
+${assignments.length?assignments.map(a=>`<tr><td>${esc(nameById.get(a.customer_id)||a.customer_id)}</td><td>${esc(a.barizi_offers&&a.barizi_offers.title||a.offer_id)} (${offerLabel(a.barizi_offers)})</td><td><span class="tag ${a.status==="assigned"?"ok":a.status==="redeemed"?"fast":""}">${esc(a.status)}</span></td><td>${esc(new Date(a.assigned_at).toLocaleDateString())}</td><td>${a.expires_at?esc(new Date(a.expires_at).toLocaleDateString()):"-"}</td><td>${a.status==="assigned"?`<button type="button" class="d" data-a="revokeOffer" data-i="${esc(a.id)}">Revoke</button>`:"-"}</td></tr>`).join(""):`<tr><td colspan="6" class="mut">No offers assigned yet.</td></tr>`}
+</tbody></table></div>
+</div>`;
+}
+function vAdminAudit(){
+const perf=S.staffPerformance||[];
+const kitchenPerf=perf.filter(p=>p.staff_role==="chef"||p.staff_role==="admin");
+const riderPerf=perf.filter(p=>p.staff_role==="rider");
+const q=String(S.auditSearch||"").trim().toLowerCase();
+const reviewsByOrder=new Map((S.adminReviews||[]).filter(r=>!r.deleted_at).map(r=>[r.order_number,r]));
+const filteredOrders=S.orders.filter(o=>{
+if(!q)return true;
+return [o.id,o.customerName,o.preparedByName,o.packedByName,o.dispatchedByName,o.rider,o.cancelledByName].some(v=>String(v||"").toLowerCase().includes(q));
+}).slice(0,40);
+return `<h2>Staff performance &amp; order execution audit</h2>
+<p class="mut">Track which chef prepared and packed each order, delivery timing, cancellations, and customer reviews linked directly by order code.</p>
+${schemaExtrasMissing?`<p class="alert">Apply migration <code>20261222202500_admin_audit_ledger_offers_reviews.sql</code> in Supabase to enable full staff attribution and audit events.</p>`:""}
+<h3>Kitchen performance</h3>
+<div class="scroll"><table><thead><tr><th>Staff</th><th>Role</th><th>Prepared</th><th>Packed</th><th>Cancelled</th><th>Avg prep</th><th>Reviews</th><th>Service avg</th><th>Food avg</th><th>1–2★ / 4–5★</th><th>Recent codes</th></tr></thead><tbody>
+${kitchenPerf.length?kitchenPerf.map(p=>`<tr><td><b>${esc(p.staff_name)}</b><br><span class="mut">${esc(p.staff_email)}</span></td><td>${esc(p.staff_role)}</td><td>${p.orders_handled}</td><td>${p.orders_packed}</td><td>${p.orders_cancelled}</td><td>${p.avg_stage_minutes!=null?esc(p.avg_stage_minutes)+" min":"-"}</td><td>${p.review_count}</td><td>${p.avg_service_rating!=null?esc(p.avg_service_rating):"-"}</td><td>${p.avg_food_rating!=null?esc(p.avg_food_rating):"-"}</td><td><span style="color:var(--bad)">${p.low_rating_count}</span> / <span style="color:var(--ok)">${p.high_rating_count}</span></td><td>${(p.recent_order_codes||[]).map(c=>`<span class="tag">${esc(c)}</span>`).join("")||"-"}</td></tr>`).join(""):`<tr><td colspan="11" class="mut">No kitchen staff activity recorded yet.</td></tr>`}
+</tbody></table></div>
+<h3 style="margin-top:16px">Rider performance</h3>
+<div class="scroll"><table><thead><tr><th>Rider</th><th>Completed</th><th>Avg delivery</th><th>Reviews</th><th>Rider avg</th><th>Service avg</th><th>1–2★ / 4–5★</th><th>Recent codes</th></tr></thead><tbody>
+${riderPerf.length?riderPerf.map(p=>`<tr><td><b>${esc(p.staff_name)}</b><br><span class="mut">${esc(p.staff_email)}</span></td><td>${p.orders_handled}</td><td>${p.avg_stage_minutes!=null?esc(p.avg_stage_minutes)+" min":"-"}</td><td>${p.review_count}</td><td>${p.avg_rider_rating!=null?esc(p.avg_rider_rating):"-"}</td><td>${p.avg_service_rating!=null?esc(p.avg_service_rating):"-"}</td><td><span style="color:var(--bad)">${p.low_rating_count}</span> / <span style="color:var(--ok)">${p.high_rating_count}</span></td><td>${(p.recent_order_codes||[]).map(c=>`<span class="tag">${esc(c)}</span>`).join("")||"-"}</td></tr>`).join(""):`<tr><td colspan="8" class="mut">No rider activity recorded yet.</td></tr>`}
+</tbody></table></div>
+<div class="sub-section">
+<h3>Order execution chain of custody</h3>
+<div class="row" style="margin-bottom:10px"><input id="auditSearch" placeholder="Search order code (BB1001) or staff name" value="${esc(S.auditSearch)}" size="36"><button type="button" class="p" data-a="filterAudit">Filter</button></div>
+${filteredOrders.length?filteredOrders.map(o=>{
+const rev=reviewsByOrder.get(o.id);
+const evs=(S.orderEvents||[]).filter(e=>e.order_number===o.id||e.order_id===o.dbId).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
+return `<article class="card" style="margin:10px 0"><div class="row sp"><b>Order ${esc(o.id)} · ${esc(o.customerName)}</b><span class="tag ${o.status==="cancelled"?"bad":"ok"}">${esc(st[o.status]||o.status)}</span></div>
+<p class="mut">Prepared by: <b>${esc(o.preparedByName||"-")}</b> · Packed by: <b>${esc(o.packedByName||"-")}</b> (Prep: ${fmtDuration(o.preparingStartedAt,o.packedAt)}) · Dispatched by: <b>${esc(o.dispatchedByName||"-")}</b> · Rider: <b>${esc(o.rider||"-")}</b> (Delivery: ${fmtDuration(o.dispatchedAt,o.arrivedAt)})${o.cancelledByName?` · Cancelled by: <b>${esc(o.cancelledByName)}</b> (${esc(o.cancelReason||"")})`:""}</p>
+${rev?`<p style="margin:4px 0"><span class="tag ok">Linked Review ${esc(rev.order_number)}</span> Rider: ${starIcons(rev.rider_rating)} · Service: ${starIcons(rev.service_rating)}${rev.food_rating!=null?` · Food: ${starIcons(rev.food_rating)}`:""}${rev.comment?` — “${esc(rev.comment)}”`:""}</p>`:`<p class="mut" style="margin:4px 0">No review submitted for this order yet.</p>`}
+${evs.length?`<div class="timeline">${evs.map(e=>`<div class="timeline-item"><b>${esc(e.action.replace(/_/g," "))}</b> · ${esc(e.actor_name)} (${esc(e.actor_role)}) <span class="mut">${esc(new Date(e.created_at).toLocaleString())}</span></div>`).join("")}</div>`:""}
+</article>`;
+}).join(""):`<p class="mut">No matching orders found.</p>`}
+</div>`;
+}
+function vAdminReviews(){
+const all=S.adminReviews||[];
+const q=String(S.reviewSearch||"").trim().toLowerCase();
+const list=all.filter(r=>{
+if(!S.showDeletedReviews&&r.deleted_at)return false;
+if(S.reviewFilter==="low"&&!(r.rider_rating<=2||r.service_rating<=2||(r.food_rating!=null&&r.food_rating<=2)))return false;
+if(S.reviewFilter==="high"&&!(r.rider_rating>=4&&r.service_rating>=4))return false;
+if(q&&![r.order_number,r.customer_display_name,r.rider_name,r.prepared_by_name,r.packed_by_name,r.comment].some(v=>String(v||"").toLowerCase().includes(q)))return false;
+return true;
+});
+return `<h2>Customer reviews &amp; moderation</h2>
+<p class="mut">Every review is linked by its order code to the kitchen staff and rider who executed the order. Only the administrator can delete a review (soft-delete preserves your internal audit record).</p>
+<div class="row" style="margin-bottom:10px">
+<input id="reviewSearch" placeholder="Order code, customer, chef, rider..." value="${esc(S.reviewSearch)}" size="30">
+<select id="reviewFilter"><option value="all"${S.reviewFilter==="all"?" selected":""}>All ratings</option><option value="low"${S.reviewFilter==="low"?" selected":""}>Low (1–2★ alerts)</option><option value="high"${S.reviewFilter==="high"?" selected":""}>Good (4–5★)</option></select>
+<label><input type="checkbox" id="showDeletedReviews"${S.showDeletedReviews?" checked":""}> Show deleted</label>
+<button type="button" data-a="filterReviews">Apply</button>
+</div>
+${list.length?list.map(r=>`<article class="card review-card ${r.rider_rating<=2||r.service_rating<=2?"low":""} ${r.deleted_at?"deleted":""}">
+<div class="row sp"><b>Order ${esc(r.order_number)} · ${esc(r.customer_display_name)}</b><span class="mut">${esc(new Date(r.created_at).toLocaleString())}</span></div>
+<div class="row" style="margin:6px 0"><span>Rider: ${starIcons(r.rider_rating)}</span><span>Service: ${starIcons(r.service_rating)}</span>${r.food_rating!=null?`<span>Food: ${starIcons(r.food_rating)}</span>`:""}</div>
+<p class="mut" style="margin:4px 0">Linked staff — Kitchen prep: <b>${esc(r.prepared_by_name||"-")}</b> · Packed by: <b>${esc(r.packed_by_name||"-")}</b> · Rider: <b>${esc(r.rider_name||"-")}</b></p>
+${r.comment?`<p style="margin:6px 0">${esc(r.comment)}</p>`:`<p class="mut">No written comment.</p>`}
+${r.deleted_at?`<p class="alert">Deleted by admin on ${esc(new Date(r.deleted_at).toLocaleString())} · Reason: ${esc(r.delete_reason||"-")}</p>`:`<button type="button" class="d" data-a="deleteReview" data-i="${esc(r.id)}">Delete review (admin only)</button>`}
+</article>`).join(""):`<p class="mut">No reviews match the selected filters.</p>`}`;
+}
+function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["customers","Customers & offers"],["audit","Staff audit"],["reviews","Reviews"],["riders","Riders"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
+if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments,true)}`;
+if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment or review notifications yet.");
+if(S.tab=="users")return T+vAdminUsers();
+if(S.tab=="customers")return T+vAdminCustomers();
+if(S.tab=="audit")return T+vAdminAudit();
+if(S.tab=="reviews")return T+vAdminReviews();
+if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real Supabase Auth accounts with the active rider role.</p>`;
+const f=checkFraud();
+const activeReviews=(S.adminReviews||[]).filter(r=>!r.deleted_at);
+const lowReviews=activeReviews.filter(r=>r.rider_rating<=2||r.service_rating<=2).length;
+return T+`<div class="stat-grid"><div class="stat-card"><small>Orders</small><b>${S.orders.length}</b></div><div class="stat-card"><small>Active</small><b>${S.orders.filter(o=>!["done","cancelled"].includes(o.status)).length}</b></div><div class="stat-card"><small>Cancelled</small><b>${S.orders.filter(o=>o.status=="cancelled").length}</b></div><div class="stat-card"><small>Customers</small><b>${(S.customerLedger||[]).length}</b></div><div class="stat-card"><small>Reviews (Low 1–2★)</small><b>${activeReviews.length} (${lowReviews})</b></div><div class="stat-card"><small>Alerts</small><b>${f.length}</b></div></div><h3>Alerts</h3>${f.length?f.map(x=>`<div class="alert"><b>${esc(x[0])}</b>: ${esc(x[1])}</div>`).join(""):"<p>All clear.</p>"}`}
 /* ACTIONS */
 async function act(a,i,el){
 const user=sessionUser();if(!user)return;
@@ -590,12 +873,12 @@ if(el)el.disabled=true;
 try{
 let orderId;
 try{
-orderId=await createRemoteOrder([...S.cart],paymentPhone,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked);
+orderId=await createRemoteOrder([...S.cart],paymentPhone,S.loc,$("#cus").value.trim(),$("#inAppNotifications").checked,S.selectedOfferId||null);
 }catch(error){
 console.error("Supabase could not save or confirm the Barizi checkout order.",error);
 toast(checkoutOrderFailureMessage(error));return
 }
-S.cart=[];S.tab="track";saveState();
+S.cart=[];S.selectedOfferId="";S.tab="track";saveState();
 let paymentNotice="";
 try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId,stage:"initial"});
@@ -636,8 +919,99 @@ if(a=="dispatch"){
 extra.riderId=$("#rd"+o.dbId).value;
 if(!extra.riderId){toast("Choose an active rider before dispatching.");return}
 }
-if(a=="cancel"&&!window.confirm("Cancel this order? Any STK deposit will require manual accounts review; it will not be refunded automatically."))return;
+if(a=="cancel"){
+openReasonDialog("Cancel order "+o.id,"Reason for cancellation (optional; recorded in audit log)","e.g. Ingredient unavailable","Confirm cancel",reason=>{
+transitionOrder(o,"cancel",{reason:reason||"Cancelled by kitchen"}).catch(reportActionError);
+});
+return
+}
 await transitionOrder(o,action,extra);return
+}
+if(a=="reassignRider"&&o){
+const riderId=$("#rr"+o.dbId).value;
+if(!riderId){toast("Choose an active rider.");return}
+await transitionOrder(o,"reassign_rider",{riderId,reason:"Reassigned by "+user.name});
+toast("Rider reassigned for "+o.id);return
+}
+if(a=="submitReview"&&o){
+const riderRating=Number($("#revRider_"+o.dbId).value);
+const serviceRating=Number($("#revService_"+o.dbId).value);
+const foodRaw=$("#revFood_"+o.dbId).value;
+const foodRating=foodRaw?Number(foodRaw):null;
+const comment=$("#revComment_"+o.dbId).value.trim();
+if(el)el.disabled=true;
+try{
+const {error}=await DB.rpc("submit_barizi_review",{p_order_id:o.dbId,p_rider_rating:riderRating,p_service_rating:serviceRating,p_food_rating:foodRating,p_comment:comment||null});
+if(error)throw error;
+toast("Thank you! Your review for "+o.id+" has been submitted.");
+await loadRemoteState();render();
+}finally{if(el&&el.isConnected)el.disabled=false}
+return
+}
+if(a=="deleteReview"&&user.role==="admin"){
+openReasonDialog("Delete review (admin only)","Reason for removing this review (kept in audit log)","e.g. Offensive language or duplicate feedback","Delete review",async reason=>{
+try{
+const {error}=await DB.rpc("admin_delete_barizi_review",{p_review_id:i,p_reason:reason||"Removed by administrator"});
+if(error)throw error;
+toast("Review removed from public view and logged in the audit trail.");
+await loadRemoteState();render();
+}catch(err){reportActionError(err)}
+});
+return
+}
+if(a=="assignRole"&&user.role==="admin"){
+const sel=$("#roleSel_"+i);if(!sel)return;
+if(el)el.disabled=true;
+try{
+const result=await apiPost("/api/staff-provision",{action:"assign-role",userId:i,role:sel.value});
+uiFeedback.role={ok:true,text:result.message};
+toast(result.message);
+await loadRemoteState();render();
+}catch(err){
+uiFeedback.role={ok:false,text:err&&err.message||"Could not update role."};
+render();
+}finally{if(el&&el.isConnected)el.disabled=false}
+return
+}
+if(a=="cancelInvite"&&user.role==="admin"){
+if(!window.confirm("Cancel this pending staff invitation?"))return;
+const result=await apiPost("/api/staff-provision",{action:"cancel-invite",userId:i});
+uiFeedback.role={ok:true,text:result.message};
+await loadRemoteState();render();return
+}
+if(a=="refreshAdminUsers"){await loadRemoteState();render();return}
+if(a=="filterLedger"){const s=$("#ledgerSearch");if(s)S.adminSearch=s.value;await loadRemoteState();render();return}
+if(a=="filterAudit"){const s=$("#auditSearch");if(s)S.auditSearch=s.value;render();return}
+if(a=="filterReviews"){const s=$("#reviewSearch");if(s)S.reviewSearch=s.value;render();return}
+if(a=="selectFrequentCustomers"){
+S.selectedCustomerIds=(S.customerLedger||[]).filter(c=>c.tier==="Frequent"||c.tier==="VIP").map(c=>c.customer_id);
+render();return
+}
+if(a=="revokeOffer"&&user.role==="admin"){
+if(!window.confirm("Revoke this unredeemed customer offer?"))return;
+const {error}=await DB.rpc("admin_revoke_customer_offer",{p_customer_offer_id:i});
+if(error)throw error;
+uiFeedback.offer={ok:true,text:"Offer assignment revoked."};
+await loadRemoteState();render();return
+}
+if(a=="exportLedgerCsv"&&user.role==="admin"){
+const rows=[["Customer","Email","Phone","Tier","Total Orders","Paid Orders","Cancelled","Total Spent (KES)","Avg Order (KES)","Last Order","Active Offers","Redeemed Offers"]];
+(S.customerLedger||[]).forEach(c=>rows.push([c.display_name,c.email,c.last_phone,c.tier,c.total_orders,c.paid_orders,c.cancelled_orders,c.total_spent,c.avg_order_value,c.last_order_at||"",c.active_offers_count,c.redeemed_offers_count]));
+const csv=rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
+const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+const url=URL.createObjectURL(blob);const link=document.createElement("a");
+link.href=url;link.download="barizi-customer-ledger.csv";link.click();URL.revokeObjectURL(url);
+return
+}
+if(a=="reconcilePayment"&&["admin","accountant"].includes(user.role)){
+if(el)el.disabled=true;
+try{
+const result=await apiPost("/api/mpesa-reconcile",{paymentId:i});
+toast(result.message);
+await loadRemoteState();render();
+}catch(err){toast(err&&err.message||"Could not reconcile payment.");}
+finally{if(el&&el.isConnected)el.disabled=false}
+return
 }
 if(a=="refundProcessed"&&o){
 const refundReference=window.prompt("Enter the M-Pesa receipt reference after sending the refund outside Barizi:");
@@ -645,7 +1019,7 @@ if(!refundReference||refundReference.trim().length<3)return;
 await transitionOrder(o,"refund_processed",{refundReference:refundReference.trim()});return
 }
 if(a=="advisorOrder"){if(user.role!="customer"){toast("Only customers can add recommendations to My order.");return}const m=S.menu.find(x=>String(x.id)==String(i)),profile=advisorProfile();if(!m||!m.ok||(S.kitchenClosed&&m.t=="wait")){toast("That dish is no longer available. Please choose another recommendation.");return}if(profile.allergies.length){toast("Please ask the chef to confirm allergy ingredients and cross-contact before ordering.");return}S.cart.push({...m});S.tab="cart";toast("Added to My order. Review your details to continue to order.")}
-if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v});S.chat.push({b:1,t:bot(v)})}
+if(a=="chat"){const v=$("#cin").value.trim();if(!v)return;S.chat.push({t:v,safeHtml:false});S.chat.push({b:1,t:bot(v),safeHtml:true})}
 if(a=="kc")S.kitchenClosed=el.checked;
 if(a=="rng")S.menu.find(m=>m.id==i).range=el.value;
 if(a=="av")S.menu.find(m=>m.id==i).ok=el.checked?1:0;

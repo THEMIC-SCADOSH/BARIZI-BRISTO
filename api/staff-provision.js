@@ -1,47 +1,49 @@
-const STAFF_ROLES = new Set(["admin", "chef", "gate", "rider", "accountant"]);
-const DEFAULT_SUPABASE_URL = "https://epomafzfxamjklingsjp.supabase.co";
+const {
+  getBearerToken,
+  getSupabaseUrl,
+  isUuid,
+  parseBody,
+  respond,
+  roleFromUser,
+  supabaseFetch
+} = require("./_lib/helpers");
 
-function sendError(response, status, message) {
-  return response.status(status).json({ error: message });
+const STAFF_ROLES = new Set(["admin", "chef", "gate", "rider", "accountant"]);
+const ALL_ROLES = new Set(["customer", "admin", "chef", "gate", "rider", "accountant"]);
+
+function sendError(response, status, message, code) {
+  return respond(response, status, code ? { error: message, code } : { error: message });
 }
 
 async function supabaseRequest(path, options, serviceRoleKey, supabaseUrl) {
-  const result = await fetch(`${supabaseUrl}/auth/v1/${path}`, {
-    ...options,
-    signal: AbortSignal.timeout(15000),
-    headers: {
-      apikey: serviceRoleKey,
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
-  });
-  const text = await result.text();
-  let data = {};
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { message: text };
-    }
+  return supabaseFetch(`${supabaseUrl}/auth/v1/${path}`, serviceRoleKey, options);
+}
+
+async function recordAuditLog(supabaseUrl, serviceRoleKey, actor, action, targetType, targetId, details) {
+  try {
+    await supabaseFetch(`${supabaseUrl}/rest/v1/barizi_audit_log`, serviceRoleKey, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${serviceRoleKey}`,
+        Prefer: "return=minimal"
+      },
+      body: JSON.stringify({
+        actor_id: actor.id,
+        actor_name: (actor.user_metadata && actor.user_metadata.display_name) || actor.email || "Administrator",
+        actor_role: roleFromUser(actor),
+        action,
+        target_type: targetType,
+        target_id: targetId || null,
+        details: details || {}
+      })
+    });
+  } catch (error) {
+    console.warn("Could not write Barizi audit log entry (migration may be pending).", error.message);
   }
-  if (!result.ok) {
-    const error = new Error(data.msg || data.message || data.error_description || "Supabase rejected the request.");
-    error.status = result.status;
-    throw error;
-  }
-  return data;
 }
 
 function requestBody(request) {
-  if (request.body && typeof request.body === "object") return request.body;
-  if (typeof request.body === "string") {
-    try {
-      return JSON.parse(request.body);
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  return parseBody(request);
 }
 
 async function listAuthUsers(serviceRoleKey, supabaseUrl) {
@@ -76,14 +78,19 @@ module.exports = async function handler(request, response) {
   }
 
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabaseUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+  const supabaseUrl = getSupabaseUrl();
   if (!serviceRoleKey) {
-    return sendError(response, 503, "Staff provisioning is not configured on this deployment.");
+    return sendError(
+      response,
+      503,
+      "Staff provisioning is not configured on this deployment (missing SUPABASE_SERVICE_ROLE_KEY).",
+      "STAFF_PROVISION_NOT_CONFIGURED"
+    );
   }
 
-  const authorization = request.headers && request.headers.authorization;
-  const accessToken = authorization && authorization.match(/^Bearer\s+(.+)$/i);
-  if (!accessToken) return sendError(response, 401, "Sign in before managing staff accounts.");
+  const token = getBearerToken(request);
+  if (!token) return sendError(response, 401, "Sign in before managing staff accounts.", "AUTH_REQUIRED");
+  const accessToken = [null, token];
 
   const body = requestBody(request);
   if (!body || typeof body.action !== "string") {
@@ -147,6 +154,14 @@ module.exports = async function handler(request, response) {
     }
 
     if (body.action === "reset-auth-users") {
+      if (process.env.BARIZI_ALLOW_DESTRUCTIVE_RESET !== "true") {
+        return sendError(
+          response,
+          403,
+          "Account reset is disabled in this environment. Set BARIZI_ALLOW_DESTRUCTIVE_RESET=true only for controlled staging resets.",
+          "RESET_DISABLED"
+        );
+      }
       const ownerEmail = (process.env.BARIZI_INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
       if (!ownerEmail) {
         return sendError(response, 503, "The account reset is not configured for the owner.");
@@ -188,9 +203,21 @@ module.exports = async function handler(request, response) {
     }
 
     if (body.action === "list-riders") {
-      const role = user.app_metadata && user.app_metadata.barizi_role;
+      const role = roleFromUser(user);
       if (!["admin", "gate"].includes(role)) {
         return sendError(response, 403, "Only gate staff or an administrator can view rider accounts.");
+      }
+      try {
+        const rpcRiders = await supabaseFetch(`${supabaseUrl}/rest/v1/rpc/barizi_list_active_riders`, serviceRoleKey, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken[1]}` },
+          body: JSON.stringify({})
+        });
+        if (Array.isArray(rpcRiders)) {
+          return response.status(200).json({ riders: rpcRiders });
+        }
+      } catch (rpcError) {
+        console.warn("Falling back to Auth admin user scan for riders.", rpcError.message);
       }
       const users = await listAuthUsers(serviceRoleKey, supabaseUrl);
       const riders = users
@@ -198,9 +225,130 @@ module.exports = async function handler(request, response) {
         .map(account => ({
           id: account.id,
           email: account.email,
-          name: account.user_metadata && account.user_metadata.display_name || account.email
+          name: (account.user_metadata && account.user_metadata.display_name) || account.email
         }));
       return response.status(200).json({ riders });
+    }
+
+    if (body.action === "list-users") {
+      if (roleFromUser(user) !== "admin") {
+        return sendError(response, 403, "Only an administrator can view user accounts.", "ADMIN_REQUIRED");
+      }
+      const users = await listAuthUsers(serviceRoleKey, supabaseUrl);
+      const mapped = users
+        .map(account => {
+          const meta = account.app_metadata || {};
+          return {
+            id: account.id,
+            email: account.email || "",
+            name: (account.user_metadata && account.user_metadata.display_name) || account.email || "Account",
+            role: typeof meta.barizi_role === "string" && meta.barizi_role ? meta.barizi_role : "customer",
+            pendingRole: typeof meta.barizi_pending_role === "string" ? meta.barizi_pending_role : "",
+            invitedAt: meta.barizi_invited_at || null,
+            emailConfirmed: Boolean(account.email_confirmed_at || account.confirmed_at),
+            createdAt: account.created_at || null,
+            lastSignInAt: account.last_sign_in_at || null
+          };
+        })
+        .sort((a, b) => {
+          const rank = r => (r === "admin" ? 0 : r === "customer" ? 2 : 1);
+          return rank(a.role) - rank(b.role) || a.name.localeCompare(b.name);
+        });
+      return response.status(200).json({ users: mapped });
+    }
+
+    if (body.action === "assign-role") {
+      if (roleFromUser(user) !== "admin") {
+        return sendError(response, 403, "Only an administrator can assign staff roles.", "ADMIN_REQUIRED");
+      }
+      const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+      const newRole = typeof body.role === "string" ? body.role.trim().toLowerCase() : "";
+      if (!isUuid(targetUserId)) {
+        return sendError(response, 400, "Select a valid user account.", "INVALID_USER_ID");
+      }
+      if (!ALL_ROLES.has(newRole)) {
+        return sendError(response, 400, "Choose a valid role (customer, chef, gate, rider, accountant, or admin).", "INVALID_ROLE");
+      }
+
+      const targetResult = await supabaseRequest(`admin/users/${encodeURIComponent(targetUserId)}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` }
+      }, serviceRoleKey, supabaseUrl);
+      const target = targetResult.user || targetResult;
+      if (!target || !target.id) {
+        return sendError(response, 404, "That user account could not be found.", "USER_NOT_FOUND");
+      }
+
+      const previousRole = roleFromUser(target);
+      const ownerEmail = (process.env.BARIZI_INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
+      if (previousRole === "admin" && newRole !== "admin") {
+        if (ownerEmail && typeof target.email === "string" && target.email.toLowerCase() === ownerEmail) {
+          return sendError(response, 409, "The configured owner administrator account cannot be demoted.", "OWNER_PROTECTED");
+        }
+        const allUsers = await listAuthUsers(serviceRoleKey, supabaseUrl);
+        const adminCount = allUsers.filter(
+          account => account.app_metadata && account.app_metadata.barizi_role === "admin"
+        ).length;
+        if (adminCount <= 1) {
+          return sendError(response, 409, "Cannot remove the last remaining administrator.", "LAST_ADMIN_PROTECTED");
+        }
+      }
+
+      const updatedMetadata = { ...(target.app_metadata || {}), barizi_role: newRole };
+      delete updatedMetadata.barizi_pending_role;
+      delete updatedMetadata.barizi_invited_at;
+
+      await supabaseRequest(`admin/users/${encodeURIComponent(target.id)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({ app_metadata: updatedMetadata })
+      }, serviceRoleKey, supabaseUrl);
+
+      await recordAuditLog(supabaseUrl, serviceRoleKey, user, "role_assigned", "user", target.id, {
+        target_email: target.email || "",
+        previous_role: previousRole,
+        new_role: newRole
+      });
+
+      return response.status(200).json({
+        message: `Updated ${target.email || "account"} from ${previousRole} to ${newRole}. They may need to sign out and sign in again to refresh their session.`,
+        userId: target.id,
+        role: newRole,
+        previousRole
+      });
+    }
+
+    if (body.action === "cancel-invite") {
+      if (roleFromUser(user) !== "admin") {
+        return sendError(response, 403, "Only an administrator can cancel invitations.", "ADMIN_REQUIRED");
+      }
+      const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+      if (!isUuid(targetUserId)) {
+        return sendError(response, 400, "Select a valid invited account.", "INVALID_USER_ID");
+      }
+      const targetResult = await supabaseRequest(`admin/users/${encodeURIComponent(targetUserId)}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` }
+      }, serviceRoleKey, supabaseUrl);
+      const target = targetResult.user || targetResult;
+      if (!target || !target.id) {
+        return sendError(response, 404, "That account could not be found.", "USER_NOT_FOUND");
+      }
+      const updatedMetadata = { ...(target.app_metadata || {}) };
+      const cancelledRole = updatedMetadata.barizi_pending_role || "";
+      delete updatedMetadata.barizi_pending_role;
+      delete updatedMetadata.barizi_invited_at;
+      await supabaseRequest(`admin/users/${encodeURIComponent(target.id)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({ app_metadata: updatedMetadata })
+      }, serviceRoleKey, supabaseUrl);
+
+      await recordAuditLog(supabaseUrl, serviceRoleKey, user, "invite_cancelled", "user", target.id, {
+        target_email: target.email || "",
+        cancelled_pending_role: cancelledRole
+      });
+      return response.status(200).json({ message: `Pending invitation cancelled for ${target.email || "account"}.` });
     }
 
     if (body.action !== "invite") {
@@ -248,20 +396,29 @@ module.exports = async function handler(request, response) {
       return sendError(response, 502, "The invitation was sent, but its pending role could not be recorded. Do not treat this account as staff until an administrator resolves it in Supabase.");
     }
 
-    return response.status(200).json({
-      message: `Invitation sent to ${email}. The ${body.role} role activates after the invitee sets a password and signs in.`
-    });
+      await recordAuditLog(supabaseUrl, serviceRoleKey, user, "staff_invited", "user", invitedUser.id, {
+        target_email: email,
+        invited_role: body.role
+      });
+      return response.status(200).json({
+        message: `Invitation sent to ${email}. The ${body.role} role activates after the invitee sets a password and signs in.`
+      });
   } catch (error) {
     console.error("Barizi staff provisioning failed.", error);
     if (error.status === 401) {
-      return sendError(response, 401, "Your sign-in may have expired. Sign in again.");
+      return sendError(response, 401, "Your sign-in may have expired. Sign in again.", "AUTH_SESSION_EXPIRED");
     }
     if (error.status === 429) {
-      return sendError(response, 429, "Too many account requests. Wait a few minutes, then try again.");
+      return sendError(response, 429, "Too many account requests. Wait a few minutes, then try again.", "RATE_LIMITED");
     }
     if (/already registered|already exists|email.*in use/i.test(error.message || "")) {
-      return sendError(response, 409, "That email already has an account. Ask the staff member to sign in or contact the administrator.");
+      return sendError(
+        response,
+        409,
+        "That email already has an account. Assign its role directly in the Accounts & Roles table below instead of sending a new invite.",
+        "EMAIL_ALREADY_EXISTS"
+      );
     }
-    return sendError(response, 500, "Staff management couldn't be completed. Check your connection and contact the administrator if it continues.");
+    return sendError(response, 500, "Staff management couldn't be completed. Check your connection and contact the administrator if it continues.", "PROVISION_FAILED");
   }
 };

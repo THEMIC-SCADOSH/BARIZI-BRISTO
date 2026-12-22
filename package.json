@@ -1,0 +1,13 @@
+{
+  "name": "barizi-bristo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Barizi Bristo resort food & drinks delivery system",
+  "scripts": {
+    "test": "node --test tests/system-flows.test.js tests/admin-features.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
