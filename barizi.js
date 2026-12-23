@@ -72,6 +72,9 @@ return{id:row.order_number||row.id,dbId:row.id,items:(row.order_items||[]).map(i
 }
 async function loadOptional(fn,fallback){try{const res=await fn();if(res&&res.error)throw res.error;return res&&res.data!==undefined?res.data:res}catch(err){if(/42P01|42703|PGRST202|PGRST205|does not exist|schema cache/i.test(String(err&&err.code||"")+" "+String(err&&err.message||""))){schemaExtrasMissing=true}else{console.warn("Optional Barizi data query failed.",err)}return fallback}}
 async function loadRemoteState(){
+if(AUTH_USER&&AUTH_USER.role==="customer"){
+try{await apiPost("/api/mpesa-expire",{action:"expire-own"})}catch(error){console.warn("Could not clean up old unpaid orders.",error)}
+}
 const results=await Promise.all([
 DB.from("menu_items").select("id,name,kind,price,tags,available,time_range").order("id"),
 DB.from("restaurant_settings").select("kitchen_closed").eq("id",true).single(),
@@ -174,7 +177,7 @@ if(/failed to fetch|networkerror|load failed/i.test(message)){
 message="Barizi could not reach the M-Pesa payment endpoint.";
 }
 if(!message)message="The payment service returned no detail.";
-return `The order was saved, but the STK request failed${codeLabel}: ${message} Check Orders & tracking before retrying; if an STK prompt arrives, do not request another one.`;
+return `The STK request failed${codeLabel}: ${message} The unpaid order was removed and your cart was kept. If an STK prompt arrives, do not request another one.`;
 }
 async function loadStaffRiders(){
 const result=await apiPost("/api/staff-provision",{action:"list-riders"});
@@ -449,7 +452,7 @@ ${eligibleOffers.length?`<p><label>Apply a personal offer<br><select id="selecte
 <p class="mut">Notifications appear in Barizi while you are signed in. Safaricom sends an STK prompt to this number; enter your M-Pesa PIN to authorize payment. The kitchen receives an order only after Safaricom confirms payment. No cash or card payments are accepted.</p>
 <button class="p" data-a="pay">Place order &amp; request STK · ${KES(pay)}</button></div>`:`<p>Your order is empty. Pick something from the menu.</p>`)+"</section>"}
 if(S.tab=="track"){
-const own=S.orders.filter(o=>o.customerUsername==sessionUser().id);
+const own=S.orders.filter(o=>o.customerUsername==sessionUser().id&&o.status!="awaiting_payment");
 const reviewedOrderIds=new Set((S.ownReviews||[]).map(r=>r.order_id));
 return T+notificationPanel(S.notifications,"No in-app updates yet.")+`<section class="customer-tracking-background">`+(own.length?own.map(o=>{const paymentText=o.paymentStatus=="received"?"Paid by STK":o.paymentStatus=="partial"?"STK deposit paid; balance due at delivery":o.paymentStatus=="pending_initial"?"Awaiting STK deposit":"Payment not confirmed";
 const canRate=["delivered","done"].includes(o.status)&&!reviewedOrderIds.has(o.dbId);
@@ -600,7 +603,7 @@ const available=S.menu.filter(m=>m.ok&&(m.t!="wait"||!S.kitchenClosed));
 return available.length?`Available now:<br>${available.map(m=>`<b>${esc(m.n)}</b> — ${KES(m.p)}; ${m.t=="ready"?"ready in about 10 minutes":esc(m.range)}.`).join("<br>")}<br><small>Menu labels do not verify ingredients or allergy cross-contact; ask the chef if you need that confirmed.</small>`:"There are no available menu items right now. Please ask the chef.";
 }
 if(/\b(where|track|status|update|progress)\b.*\b(order|delivery)\b|\b(order|delivery)\b.*\b(status|progress|update)\b/.test(q)){
-const own=S.orders.filter(o=>o.customerUsername==sessionUser().id).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+const own=S.orders.filter(o=>o.customerUsername==sessionUser().id&&o.status!="awaiting_payment").slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
 if(!own.length)return "There are no orders on your account yet. Once you place an order, I can check its status here.";
 return own.slice(0,3).map(o=>`<b>${esc(o.id)}</b> — ${esc(st[o.status]||o.status)}. ${o.status=="enroute"?`Rider ${esc(o.rider||"assigned")} is on the way (${Math.round(o.prog||0)}% route progress).`:o.status=="packed"?"Your order is waiting at the gate.":o.status=="delivered"?"Please confirm receipt in Orders & tracking.":""}<br><small>${o.items.map(item=>esc(item.n)).join(", ")}</small>`).join("<br><br>");
 }
@@ -880,14 +883,15 @@ orderId=await createRemoteOrder([...S.cart],paymentPhone,S.loc,$("#cus").value.t
 console.error("Supabase could not save or confirm the Barizi checkout order.",error);
 toast(checkoutOrderFailureMessage(error));return
 }
-S.cart=[];S.selectedOfferId="";S.tab="track";saveState();
 let paymentNotice="";
 try{
 const result=await apiPost("/api/mpesa",{action:"start",orderId,stage:"initial"});
 paymentNotice=result.message||"STK prompt sent. Approve it on your phone.";
 toast(paymentNotice);
+S.cart=[];S.selectedOfferId="";S.tab="track";saveState();
+if(typeof setTimeout==="function")setTimeout(async()=>{try{await apiPost("/api/mpesa-expire",{orderId});await loadRemoteState();render()}catch(error){console.warn("Could not clean up the unpaid order after five minutes.",error)}},5*60*1000);
 }catch(error){
-console.error("Order saved, but the M-Pesa STK request failed.",error);
+console.error("The M-Pesa STK request failed.",error);
 paymentNotice=checkoutPaymentFailureMessage(error);
 toast(paymentNotice);
 }
@@ -895,7 +899,7 @@ try{
 await loadRemoteState();render();
 }catch(error){
 console.error("Order/payment status could not be refreshed after checkout.",error);
-toast(`${paymentNotice} The order was saved, but its latest status could not be refreshed. Check Orders & tracking before retrying.`);
+toast(`${paymentNotice} Its latest status could not be refreshed. Check Orders & tracking before retrying.`);
 }
 return
 }finally{

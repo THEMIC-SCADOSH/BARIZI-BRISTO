@@ -1,4 +1,10 @@
 {
+  "crons": [
+    {
+      "path": "/api/mpesa-expire",
+      "schedule": "0 0 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

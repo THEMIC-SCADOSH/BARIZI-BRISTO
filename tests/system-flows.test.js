@@ -484,8 +484,9 @@ test("checkout reports whether Supabase save or STK start failed", async () => {
     });
   };
   await context.act("pay", null, { disabled: false, isConnected: true });
-  assert.match(messages.pop(), /order was saved, but the STK request failed \[STK_START_FAILED\]/);
+  assert.match(messages.pop(), /STK request failed \[STK_START_FAILED\]/);
   assert.equal(apiCalls, 1);
+  assert.equal(context.S.cart.length, 1);
 });
 
 test("login preserves CAPTCHA errors, explains bad credentials, and requires a session", async () => {
@@ -1264,6 +1265,57 @@ test("payment callback failures include a diagnostic category", async () => {
 
     assert.equal(response.statusCode, 503);
     assert.equal(response.payload.code, "PAYMENT_CONFIRMATION_FAILED");
+  });
+});
+
+test("failed M-Pesa callbacks remove the provisional unpaid order", async () => {
+  const orderId = "00000000-0000-4000-8000-000000000009";
+  const requests = [];
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async url => {
+    requests.push(url);
+    if (url.endsWith("/rest/v1/rpc/barizi_finish_mpesa_payment")) {
+      return jsonResponse(200, { duplicate: false, status: "failed" });
+    }
+    if (url.includes("/rest/v1/barizi_mpesa_payments?checkout_request_id=eq.")) {
+      return jsonResponse(200, [{ order_id: orderId, stage: "initial" }]);
+    }
+    if (url.includes("/rest/v1/barizi_order_events?")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/barizi_mpesa_payments?order_id=eq.")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/orders?id=eq.")) {
+      return jsonResponse(200, [{ id: orderId }]);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(mpesaCallback, {
+      method: "POST",
+      query: { token: "test-callback-token" },
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: "ws_CO_failed_callback",
+            ResultCode: 1032,
+            ResultDesc: "Request cancelled by user."
+          }
+        }
+      }
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(requests.filter(url => url.includes("/rest/v1/barizi_order_events?")).length, 1);
+    assert.equal(requests.filter(url => url.includes("/rest/v1/barizi_mpesa_payments?order_id=eq.")).length, 1);
   });
 });
 

@@ -1,4 +1,5 @@
 const DEFAULT_SUPABASE_URL = "https://epomafzfxamjklingsjp.supabase.co";
+const { deleteUnpaidInitialOrder } = require("./_lib/helpers");
 
 function respond(response, status, payload) {
   return response.status(status).json(payload);
@@ -211,6 +212,21 @@ module.exports = async function handler(request, response) {
           p_receipt_number: receiptNumber
         })
       });
+
+    if (result.status === "failed") {
+      const payments = await supabaseRequest(
+        `${supabaseUrl}/rest/v1/barizi_mpesa_payments?checkout_request_id=eq.${encodeURIComponent(checkoutRequestId)}&select=order_id,stage`,
+        serviceRoleKey,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${serviceRoleKey}` }
+        }
+      );
+      const payment = Array.isArray(payments) ? payments[0] : payments;
+      if (payment && payment.stage === "initial" && payment.order_id) {
+        await deleteUnpaidInitialOrder(supabaseUrl, serviceRoleKey, payment.order_id);
+      }
+    }
 
     if (result.status === "succeeded" && !result.duplicate) {
       return respond(response, 200, { ResultCode: 0, ResultDesc: "Payment recorded." });

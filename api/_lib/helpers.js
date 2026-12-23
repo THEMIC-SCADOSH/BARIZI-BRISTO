@@ -68,6 +68,38 @@ async function supabaseFetch(url, apiKey, options = {}) {
   return data;
 }
 
+async function deleteUnpaidInitialOrder(supabaseUrl, serviceRoleKey, orderId) {
+  if (!isUuid(orderId)) throw new Error("A valid unpaid order ID is required.");
+
+  await supabaseFetch(
+    `${supabaseUrl}/rest/v1/barizi_order_events?order_id=eq.${encodeURIComponent(orderId)}`,
+    serviceRoleKey,
+    {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" }
+    }
+  );
+
+  await supabaseFetch(
+    `${supabaseUrl}/rest/v1/barizi_mpesa_payments?order_id=eq.${encodeURIComponent(orderId)}`,
+    serviceRoleKey,
+    {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" }
+    }
+  );
+
+  const deleted = await supabaseFetch(
+    `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&status=eq.awaiting_payment&payment_status=eq.pending_initial`,
+    serviceRoleKey,
+    {
+      method: "DELETE",
+      headers: { Prefer: "return=representation" }
+    }
+  );
+  return Array.isArray(deleted) ? deleted.length : 0;
+}
+
 function roleFromUser(user) {
   const raw = user && user.app_metadata && user.app_metadata.barizi_role;
   const role = typeof raw === "string" ? raw.trim().toLowerCase() : "";
@@ -76,6 +108,7 @@ function roleFromUser(user) {
 
 module.exports = {
   DEFAULT_SUPABASE_URL,
+  deleteUnpaidInitialOrder,
   getBearerToken,
   getSupabaseUrl,
   isUuid,

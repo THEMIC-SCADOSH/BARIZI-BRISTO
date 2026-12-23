@@ -1,4 +1,5 @@
 const DEFAULT_SUPABASE_URL = "https://epomafzfxamjklingsjp.supabase.co";
+const { deleteUnpaidInitialOrder } = require("./_lib/helpers");
 
 function respond(response, status, payload) {
   return response.status(status).json(payload);
@@ -320,6 +321,11 @@ module.exports = async function handler(request, response) {
         });
       } catch (recordError) {
         console.error("Could not mark the failed STK attempt.", recordError.message);
+      }
+      try {
+        await deleteUnpaidInitialOrder(supabaseUrl, serviceRoleKey, body.orderId);
+      } catch (cleanupError) {
+        console.error("Could not remove the unpaid order after STK failure.", cleanupError.message);
       }
     }
     if (stkAccepted) {

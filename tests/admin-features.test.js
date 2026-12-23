@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const provisionStaff = require("../api/staff-provision");
 const transitionOrder = require("../api/order-transition");
 const reconcileMpesa = require("../api/mpesa-reconcile");
+const expireMpesa = require("../api/mpesa-expire");
 
 function jsonResponse(status, payload) {
   return {
@@ -223,6 +224,7 @@ test("mpesa-reconcile clears stale initiating attempts and rejects non-staff", a
       headers: { authorization: "Bearer tok" },
       body: { paymentId }
     });
+
     assert.equal(res.statusCode, 403);
   });
 
@@ -252,6 +254,77 @@ test("mpesa-reconcile clears stale initiating attempts and rejects non-staff", a
     assert.equal(res.statusCode, 200);
     assert.equal(res.payload.status, "failed");
     assert.equal(failedCalled, true);
+  });
+});
+
+test("five-minute unpaid-order cleanup removes provisional order data", async () => {
+  const orderId = "00000000-0000-4000-8000-000000000009";
+  const requests = [];
+  await withEnvironment({
+    CRON_SECRET: "cron-secret",
+    SUPABASE_SERVICE_ROLE_KEY: "service-key",
+    SUPABASE_URL: "https://supabase.example"
+  }, async url => {
+    requests.push(url);
+    if (url.includes("/rest/v1/orders?status=eq.awaiting_payment")) {
+      return jsonResponse(200, [{ id: orderId }]);
+    }
+    if (url.includes("/rest/v1/barizi_order_events?")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/barizi_mpesa_payments?")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/orders?id=eq.")) {
+      return jsonResponse(200, [{ id: orderId }]);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(expireMpesa, {
+      method: "GET",
+      headers: { authorization: "Bearer cron-secret" }
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.payload, { expired: 1 });
+    assert.equal(requests.filter(url => url.includes("/rest/v1/barizi_order_events?")).length, 1);
+    assert.equal(requests.filter(url => url.includes("/rest/v1/barizi_mpesa_payments?")).length, 1);
+  });
+});
+
+test("customer cleanup expires only the customer's old unpaid orders", async () => {
+  const customerId = "00000000-0000-4000-8000-000000000011";
+  const orderId = "00000000-0000-4000-8000-000000000012";
+  const requests = [];
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "service-key",
+    SUPABASE_URL: "https://supabase.example"
+  }, async url => {
+    requests.push(url);
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(200, { id: customerId });
+    }
+    if (url.includes("/rest/v1/orders?customer_id=eq.")) {
+      return jsonResponse(200, [{ id: orderId }]);
+    }
+    if (url.includes("/rest/v1/barizi_order_events?")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/barizi_mpesa_payments?")) {
+      return jsonResponse(200, []);
+    }
+    if (url.includes("/rest/v1/orders?id=eq.")) {
+      return jsonResponse(200, [{ id: orderId }]);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(expireMpesa, {
+      method: "POST",
+      headers: { authorization: "Bearer customer-token" },
+      body: { action: "expire-own" }
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.payload, { expired: 1 });
+    assert.ok(requests.some(url => url.includes(`customer_id=eq.${customerId}`)));
   });
 });
 
