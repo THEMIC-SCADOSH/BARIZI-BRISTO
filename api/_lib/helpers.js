@@ -44,6 +44,7 @@ async function supabaseFetch(url, apiKey, options = {}) {
     signal: AbortSignal.timeout(15000),
     headers: {
       apikey: apiKey,
+      Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       ...(options.headers || {})
     }
