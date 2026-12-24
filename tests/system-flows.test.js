@@ -372,6 +372,52 @@ test("order creation returns the committed order ID without requiring a verified
   assert.equal(calls[0].parameters.p_trusted_device_token, null);
 });
 
+test("API calls refresh a stale Supabase session and retry once", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("async function apiPost(");
+  const end = source.indexOf("\nfunction checkoutOrderFailureMessage(", start);
+  assert.ok(start >= 0 && end > start, "apiPost function exists");
+
+  const authorizationHeaders = [];
+  const context = {
+    DB: {
+      auth: {
+        getSession: async () => ({
+          data: { session: { access_token: "stale-token" } },
+          error: null
+        }),
+        refreshSession: async () => ({
+          data: { session: { access_token: "fresh-token" } },
+          error: null
+        })
+      }
+    },
+    fetch: async (_path, options) => {
+      authorizationHeaders.push(options.headers.Authorization);
+      const stale = authorizationHeaders.length === 1;
+      return {
+        ok: !stale,
+        status: stale ? 403 : 200,
+        json: async () => stale
+          ? { code: "AUTH_SESSION_EXPIRED", error: "Your sign-in may have expired." }
+          : { message: "STK prompt sent." }
+      };
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const result = await vm.runInContext(
+    'apiPost("/api/mpesa", { action: "start" })',
+    context
+  );
+
+  assert.equal(result.message, "STK prompt sent.");
+  assert.deepEqual(authorizationHeaders, [
+    "Bearer stale-token",
+    "Bearer fresh-token"
+  ]);
+});
+
 test("concurrent checkout clicks create only one order", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
   const start = source.indexOf("async function act(a,i,el){");

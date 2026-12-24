@@ -141,14 +141,23 @@ return orderId;
 async function apiPost(path,payload){
 const {data,error}=await DB.auth.getSession();
 if(error)throw error;
-if(!data.session)throw new Error("Your session expired. Sign in again.");
-const response=await fetch(path,{
+let session=data&&data.session;
+if(!session)throw new Error("Your session expired. Sign in again.");
+const send=async token=>fetch(path,{
 method:"POST",
-headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
 body:JSON.stringify(payload)
 });
+let response=await send(session.access_token);
 let result;
 try{result=await response.json()}catch{throw new Error("The server returned an unreadable response.")}
+if([401,403].includes(response.status)){
+const refreshed=await DB.auth.refreshSession();
+if(!refreshed.error&&refreshed.data&&refreshed.data.session){
+response=await send(refreshed.data.session.access_token);
+try{result=await response.json()}catch{throw new Error("The server returned an unreadable response.")}
+}
+}
 if(!response.ok){
 const requestError=new Error(result.error||"The server could not complete this request.");
 requestError.status=response.status;
