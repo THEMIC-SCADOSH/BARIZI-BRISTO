@@ -456,6 +456,57 @@ test("role changes navigate the account to its live dashboard without signing ou
   assert.deepEqual(destinations, [["admin.html", true]]);
 });
 
+test("admin chef activity is a read-only customer-order lifecycle view", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("function vAdminChefActivity(){");
+  const end = source.indexOf("\nfunction vAdminReviews(", start);
+  assert.ok(start >= 0 && end > start, "admin chef activity view exists");
+
+  const context = {
+    S: {
+      orders: [{
+        id: "BB1001",
+        dbId: "order-1",
+        customerName: "Customer",
+        items: [{ n: "Pilau", quantity: 2 }],
+        createdAt: Date.parse("2026-12-24T08:00:00Z"),
+        paymentStatus: "received",
+        total: 1900,
+        status: "done",
+        preparedByName: "Chef One",
+        preparingStartedAt: "2026-12-24T08:05:00Z",
+        packedByName: "Chef One",
+        packedAt: "2026-12-24T08:20:00Z",
+        dispatchedByName: "Gate One",
+        dispatchedAt: "2026-12-24T08:25:00Z",
+        rider: "Rider One",
+        arrivedAt: "2026-12-24T08:45:00Z",
+        completedAt: "2026-12-24T08:50:00Z"
+      }],
+      orderEvents: [
+        { order_id: "order-1", order_number: "BB1001", action: "order_placed", actor_name: "Customer", actor_role: "customer", created_at: "2026-12-24T08:00:00Z" },
+        { order_id: "order-1", order_number: "BB1001", action: "prep", actor_name: "Chef One", actor_role: "chef", created_at: "2026-12-24T08:05:00Z" },
+        { order_id: "order-1", order_number: "BB1001", action: "deliver", actor_name: "Rider One", actor_role: "rider", created_at: "2026-12-24T08:50:00Z" }
+      ]
+    },
+    st: { done: "Completed" },
+    esc: value => String(value == null ? "" : value),
+    KES: value => `KES ${value}`,
+    fmtDuration: () => "15 min"
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const html = vm.runInContext("vAdminChefActivity()", context);
+
+  assert.match(html, /read-only oversight/i);
+  assert.match(html, /Customer order/);
+  assert.match(html, /Prepared by/);
+  assert.match(html, /Gate dispatch/);
+  assert.match(html, /Completed/);
+  assert.match(html, /order placed/i);
+  assert.doesNotMatch(html, /data-a=/);
+});
+
 test("concurrent checkout clicks create only one order", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
   const start = source.indexOf("async function act(a,i,el){");

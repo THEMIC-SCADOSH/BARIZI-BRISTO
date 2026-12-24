@@ -852,6 +852,28 @@ ${evs.length?`<div class="timeline">${evs.map(e=>`<div class="timeline-item"><b>
 }).join(""):`<p class="mut">No matching orders found.</p>`}
 </div>`;
 }
+function vAdminChefActivity(){
+const events=S.orderEvents||[];
+const chefOrders=S.orders.filter(o=>{
+const orderEvents=events.filter(e=>e.order_number===o.id||e.order_id===o.dbId);
+return Boolean(o.preparedByName||o.packedByName||
+  orderEvents.some(e=>e.actor_role==="chef"));
+}).sort((a,b)=>Number(b.createdAt||0)-Number(a.createdAt||0));
+return `<h2>Chef activity — read-only oversight</h2>
+<p class="mut">Follow customer orders through chef preparation and packing, then onward to gate dispatch, rider delivery, and final completion. This view does not change chef actions.</p>
+${chefOrders.length?chefOrders.map(o=>{
+const evs=events.filter(e=>e.order_number===o.id||e.order_id===o.dbId)
+  .sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
+return `<article class="card" style="margin:10px 0">
+<div class="row sp"><b>Order ${esc(o.id)} · ${esc(o.customerName)}</b><span class="tag ${o.status==="cancelled"?"bad":"ok"}">${esc(st[o.status]||o.status)}</span></div>
+<p class="mut">${o.items.map(i=>esc(i.n)+(i.quantity>1?` ×${i.quantity}`:"")).join(", ")}</p>
+<p class="mut">Customer order: ${esc(new Date(o.createdAt).toLocaleString())} · Payment: ${esc(o.paymentStatus||"not integrated")} · Total: ${KES(o.total)}</p>
+<p>Prepared by: <b>${esc(o.preparedByName||"-")}</b>${o.preparingStartedAt?` · Started: ${esc(new Date(o.preparingStartedAt).toLocaleString())}`:""} · Packed by: <b>${esc(o.packedByName||"-")}</b>${o.packedAt?` · Packed: ${esc(new Date(o.packedAt).toLocaleString())}`:""} · Prep time: ${fmtDuration(o.preparingStartedAt,o.packedAt)}</p>
+<p class="mut">Gate dispatch: <b>${esc(o.dispatchedByName||"-")}</b>${o.dispatchedAt?` · ${esc(new Date(o.dispatchedAt).toLocaleString())}`:""} · Rider: <b>${esc(o.rider||"-")}</b>${o.arrivedAt?` · Arrived: ${esc(new Date(o.arrivedAt).toLocaleString())}`:""} · Completed: ${o.completedAt?esc(new Date(o.completedAt).toLocaleString()):"-"}</p>
+${evs.length?`<div class="timeline">${evs.map(e=>`<div class="timeline-item"><b>${esc(e.action.replace(/_/g," "))}</b> · ${esc(e.actor_name||"System")} (${esc(e.actor_role||"system")}) <span class="mut">${esc(new Date(e.created_at).toLocaleString())}</span></div>`).join("")}</div>`:`<p class="mut">No execution timeline recorded for this order.</p>`}
+</article>`;
+}).join(""):`<p class="mut">No chef activity has been recorded yet.</p>`}`;
+}
 function vAdminReviews(){
 const all=S.adminReviews||[];
 const q=String(S.reviewSearch||"").trim().toLowerCase();
@@ -878,11 +900,12 @@ ${r.comment?`<p style="margin:6px 0">${esc(r.comment)}</p>`:`<p class="mut">No w
 ${r.deleted_at?`<p class="alert">Deleted by admin on ${esc(new Date(r.deleted_at).toLocaleString())} · Reason: ${esc(r.delete_reason||"-")}</p>`:`<button type="button" class="d" data-a="deleteReview" data-i="${esc(r.id)}">Delete review (admin only)</button>`}
 </article>`).join(""):`<p class="mut">No reviews match the selected filters.</p>`}`;
 }
-function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["customers","Customers & offers"],["audit","Staff audit"],["reviews","Reviews"],["riders","Riders"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
+function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["customers","Customers & offers"],["chef","Chef activity"],["audit","Staff audit"],["reviews","Reviews"],["riders","Riders"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
 if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments,true)}`;
 if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment or review notifications yet.");
 if(S.tab=="users")return T+vAdminUsers();
 if(S.tab=="customers")return T+vAdminCustomers();
+if(S.tab=="chef")return T+vAdminChefActivity();
 if(S.tab=="audit")return T+vAdminAudit();
 if(S.tab=="reviews")return T+vAdminReviews();
 if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real Supabase Auth accounts with the active rider role.</p>`;
