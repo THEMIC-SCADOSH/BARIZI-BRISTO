@@ -311,7 +311,7 @@ module.exports = async function handler(request, response) {
       });
 
       return response.status(200).json({
-        message: `Updated ${target.email || "account"} from ${previousRole} to ${newRole}. They may need to sign out and sign in again to refresh their session.`,
+        message: `Updated ${target.email || "account"} from ${previousRole} to ${newRole}. Their dashboard will update automatically.`,
         userId: target.id,
         role: newRole,
         previousRole

@@ -130,6 +130,8 @@ test("staff-provision assign-role promotes existing customer and clears pending 
     });
     assert.equal(res.statusCode, 200);
     assert.equal(res.payload.role, "chef");
+    assert.match(res.payload.message, /dashboard will update automatically/i);
+    assert.doesNotMatch(res.payload.message, /sign out/i);
     assert.equal(savedMetadata.barizi_role, "chef");
     assert.equal(savedMetadata.barizi_pending_role, undefined);
     assert.equal(savedMetadata.barizi_invited_at, undefined);

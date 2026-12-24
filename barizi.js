@@ -221,6 +221,42 @@ async function persistKitchenSetting(){
 const {error}=await DB.from("restaurant_settings").update({kitchen_closed:S.kitchenClosed,updated_at:new Date().toISOString()}).eq("id",true);
 if(error)throw error;
 }
+async function refreshCurrentRole(){
+let result=await DB.auth.getUser();
+if(result.error){
+const refreshed=await DB.auth.refreshSession();
+if(refreshed.error)throw refreshed.error;
+result=await DB.auth.getUser();
+}
+if(result.error)throw result.error;
+const user=result.data&&result.data.user;
+if(!user||!AUTH_USER)return false;
+const role=roleKey(user.app_metadata&&user.app_metadata.barizi_role||"customer")||"customer";
+if(role===AUTH_USER.role)return false;
+AUTH_USER.role=role;
+S.role=role;
+window.bariziNavigateWithinSystem(PAGE_TABS[role]?role+".html":"customer.html",true);
+return true;
+}
+let liveRefreshInProgress=false;
+async function refreshLiveState(){
+if(liveRefreshInProgress)return;
+liveRefreshInProgress=true;
+try{
+const roleChanged=await refreshCurrentRole();
+if(roleChanged)return;
+await loadRemoteState();
+if(PAGE==="gate"||PAGE==="admin")await loadStaffRidersSafely();
+remoteRefreshErrorShown=false;
+render();
+}catch(error){
+console.error("Could not refresh Barizi data.",error);
+if(!remoteRefreshErrorShown)toast("We couldn't refresh your data. Check your connection and try again.");
+remoteRefreshErrorShown=true;
+}finally{
+liveRefreshInProgress=false;
+}
+}
 async function initialize(){
 try{
 const {data:{user},error}=await DB.auth.getUser();
@@ -244,17 +280,13 @@ if(document.visibilityState==="hidden"||
    (PAGE==="admin"&&S.tab==="users")||
    (typeof document.querySelector==="function"&&document.querySelector("dialog[open]"))||
    (activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(activeElement.tagName)))return;
-loadRemoteState().then(()=>{
-if(PAGE==="gate"||PAGE==="admin")return loadStaffRidersSafely();
-}).then(()=>{
-remoteRefreshErrorShown=false;
-render();
-}).catch(error=>{
-console.error("Could not refresh Barizi data.",error);
-if(!remoteRefreshErrorShown)toast("We couldn't refresh your data. Check your connection and try again. If it continues, refresh the page and sign in again if asked.");
-remoteRefreshErrorShown=true;
-});
+refreshLiveState();
 },15000);
+document.addEventListener("visibilitychange",()=>{
+if(document.visibilityState==="visible")refreshLiveState();
+});
+window.addEventListener("focus",()=>refreshLiveState());
+window.addEventListener("pageshow",()=>refreshLiveState());
 }catch(error){
 console.error("Could not initialize Barizi from Supabase.",error);
 showDataLoadError();
@@ -705,7 +737,7 @@ const accts=S.staffAccounts||[];
 const pending=accts.filter(a=>a.pendingRole);
 return `<div class="card">
 <h2>Accounts &amp; role assignment</h2>
-<p class="mut">Promote or change the role of any existing account directly below. Users may need to sign out and back in to refresh their dashboard permissions.</p>
+<p class="mut">Promote or change the role of any existing account directly below. The account's dashboard updates automatically without signing out.</p>
 ${feedbackHtml("role")}
 <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Status</th><th>Assign role</th></tr></thead><tbody>
 ${accts.length?accts.map(a=>`<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td><span class="tag ${a.role==="customer"?"":"ok"}">${esc(ROLE_NAMES[a.role]||a.role)}</span>${a.pendingRole?` <span class="tag fast">Pending: ${esc(a.pendingRole)}</span>`:""}</td><td>${a.emailConfirmed?"Verified":"Unverified"}</td><td><div class="row"><select id="roleSel_${esc(a.id)}">${Object.entries(ROLE_NAMES).map(([k,label])=>`<option value="${esc(k)}"${a.role===k?" selected":""}>${esc(label)}</option>`).join("")}</select><button type="button" class="p" data-a="assignRole" data-i="${esc(a.id)}">Save</button>${a.pendingRole?`<button type="button" class="d" data-a="cancelInvite" data-i="${esc(a.id)}">Cancel invite</button>`:""}</div></td></tr>`).join(""):`<tr><td colspan="5" class="mut">Could not load account list. Ensure SUPABASE_SERVICE_ROLE_KEY is configured in Vercel and click Refresh.</td></tr>`}

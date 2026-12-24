@@ -418,6 +418,44 @@ test("API calls refresh a stale Supabase session and retry once", async () => {
   ]);
 });
 
+test("role changes navigate the account to its live dashboard without signing out", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
+  const start = source.indexOf("async function refreshCurrentRole(");
+  const end = source.indexOf("\nlet liveRefreshInProgress=", start);
+  assert.ok(start >= 0 && end > start, "refreshCurrentRole function exists");
+
+  const destinations = [];
+  const context = {
+    AUTH_USER: { role: "customer" },
+    PAGE_TABS: { customer: "menu", admin: "over" },
+    ROLE_NAMES: { customer: "Customer", admin: "Admin" },
+    roleKey: role => role,
+    S: { role: "customer" },
+    DB: {
+      auth: {
+        getUser: async () => ({
+          data: { user: { app_metadata: { barizi_role: "admin" } } },
+          error: null
+        }),
+        refreshSession: async () => {
+          throw new Error("refreshSession should not run for a valid user response");
+        }
+      }
+    },
+    window: {
+      bariziNavigateWithinSystem: (destination, internal) => destinations.push([destination, internal])
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const changed = await vm.runInContext("refreshCurrentRole()", context);
+
+  assert.equal(changed, true);
+  assert.equal(context.AUTH_USER.role, "admin");
+  assert.equal(context.S.role, "admin");
+  assert.deepEqual(destinations, [["admin.html", true]]);
+});
+
 test("concurrent checkout clicks create only one order", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "barizi.js"), "utf8");
   const start = source.indexOf("async function act(a,i,el){");
@@ -696,7 +734,16 @@ test("admin dashboard remains available when the optional rider list fails", asy
     setInterval: () => 1,
     showDataLoadError() { errorScreenCount++; },
     toast(message) { toastMessages.push(message); },
-    window: { bariziNavigateWithinSystem() {} },
+    document: {
+      visibilityState: "visible",
+      activeElement: null,
+      addEventListener() {},
+      querySelector() { return null; }
+    },
+    window: {
+      bariziNavigateWithinSystem() {},
+      addEventListener() {}
+    },
     remoteRefreshTimer: null
   };
   const definitions = source.slice(riderStart, riderEnd) + "\n" +

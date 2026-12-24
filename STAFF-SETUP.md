@@ -72,7 +72,7 @@ This action is **disabled by default** in production. To allow it only during co
 
 After applying `20261222202500_admin_audit_ledger_offers_reviews.sql`:
 
-- **Assign roles to existing users**: Open **Users & rights** in the Admin dashboard to promote or change the role of any existing account directly, or cancel pending invitations. Users may need to sign out and back in to refresh their role permissions.
+- **Assign roles to existing users**: Open **Users & rights** in the Admin dashboard to promote or change the role of any existing account directly, or cancel pending invitations. The account's dashboard refreshes its role automatically and opens the correct role page without signing out.
 - **Customer Ledger & Offers**: Open **Customers & offers** to search/filter customers by tier (`New`, `Regular`, `Frequent`, `VIP`), export sanitized CSV, create percentage/fixed-KES offer templates, and assign offers to frequent customers.
 - **Delivery Reviews**: Customers rate the rider, service, and optional food after delivery (linked to the `BBxxxx` order code). Reviews are read-only in the customer **Reviews** tab and can be soft-deleted **only by an admin** with a logged reason.
 - **Staff Audit**: Open **Staff audit** to see kitchen and rider scorecards, execution timelines (`barizi_order_events`), cancellations, and linked customer reviews by order code.
