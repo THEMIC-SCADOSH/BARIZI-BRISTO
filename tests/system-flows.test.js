@@ -958,6 +958,40 @@ test("incomplete STK configuration reports variable names without secret values"
   });
 });
 
+test("invalid Supabase JWTs return an authentication-session error", async () => {
+  await withEnvironment({
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
+    SUPABASE_URL: "https://supabase.example",
+    MPESA_ENVIRONMENT: "production",
+    MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
+    MPESA_CALLBACK_TOKEN: "test-callback-token",
+    MPESA_SHORTCODE: "174379",
+    MPESA_PASSKEY: "test-passkey",
+    MPESA_CONSUMER_KEY: "test-consumer-key",
+    MPESA_CONSUMER_SECRET: "test-consumer-secret"
+  }, async url => {
+    if (url.endsWith("/auth/v1/user")) {
+      return jsonResponse(403, {
+        message: "invalid JWT: unable to parse or verify signature"
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }, async () => {
+    const response = await invoke(startMpesa, {
+      method: "POST",
+      headers: { authorization: "Bearer invalid-token" },
+      body: {
+        action: "start",
+        stage: "initial",
+        orderId: "00000000-0000-4000-8000-000000000002"
+      }
+    });
+
+    assert.equal(response.statusCode, 401);
+    assert.equal(response.payload.code, "AUTH_SESSION_EXPIRED");
+  });
+});
+
 test("duplicate pending STK attempts return a conflict response", async () => {
   await withEnvironment({
     SUPABASE_SERVICE_ROLE_KEY: "test-service-key",

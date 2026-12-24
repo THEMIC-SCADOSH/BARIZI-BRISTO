@@ -350,7 +350,8 @@ module.exports = async function handler(request, response) {
         error: "Safaricom accepted the STK request, but Barizi could not save its callback details. Do not retry yet; ask the restaurant to verify the payment."
       });
     }
-    const isCustomerAuthFailure = paymentStep === "authenticate_customer" && error.status === 401;
+    const isCustomerAuthFailure = paymentStep === "authenticate_customer" &&
+      [401, 403].includes(error.status);
     const isPaymentAttemptRejected = paymentStep === "create_payment_attempt" &&
       error.status === 400 && error.code === "P0001";
     const status = isCustomerAuthFailure
