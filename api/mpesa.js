@@ -110,6 +110,30 @@ async function accessToken(baseUrl, consumerKey, consumerSecret) {
   return response.access_token;
 }
 
+async function attachMpesaRequest(supabaseUrl, serviceRoleKey, paymentId, stkResponse) {
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_attach_mpesa_request`, serviceRoleKey, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({
+          p_payment_id: paymentId,
+          p_checkout_request_id: stkResponse.CheckoutRequestID,
+          p_merchant_request_id: stkResponse.MerchantRequestID
+        })
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 100 * (2 ** attempt)));
+      }
+    }
+  }
+  throw lastError;
+}
+
 module.exports = async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -278,15 +302,7 @@ module.exports = async function handler(request, response) {
     stkAccepted = true;
 
     paymentStep = "save_callback_reference";
-    await supabaseRequest(`${supabaseUrl}/rest/v1/rpc/barizi_attach_mpesa_request`, serviceRoleKey, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${serviceRoleKey}` },
-      body: JSON.stringify({
-        p_payment_id: paymentId,
-        p_checkout_request_id: stkResponse.CheckoutRequestID,
-        p_merchant_request_id: stkResponse.MerchantRequestID
-      })
-    });
+    await attachMpesaRequest(supabaseUrl, serviceRoleKey, paymentId, stkResponse);
     return respond(response, 200, {
       message: `STK prompt sent for KES ${amount}. Approve it on the phone number provided to continue.`
     });

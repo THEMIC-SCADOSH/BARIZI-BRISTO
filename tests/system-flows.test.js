@@ -1034,12 +1034,12 @@ test("staff accounts cannot start the customer's initial STK payment", async () 
   });
 });
 
-test("STK start creates an attempt and attaches the accepted Daraja request", async () => {
-  const stkPayloads = [], attachedRequests = [];
+test("STK start creates an attempt and retries attaching the accepted Daraja request", async () => {
+  const stkUrls = [], stkPayloads = [], attachedRequests = [];
   await withEnvironment({
     SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
     SUPABASE_URL: "https://supabase.example",
-    MPESA_ENVIRONMENT: "sandbox",
+    MPESA_ENVIRONMENT: "production",
     MPESA_CALLBACK_URL: "https://barizi.example/api/mpesa-callback",
     MPESA_CALLBACK_TOKEN: "test-callback-token",
     MPESA_SHORTCODE: "174379",
@@ -1062,6 +1062,7 @@ test("STK start creates an attempt and attaches the accepted Daraja request", as
     }
     if (url.includes("/oauth/v1/generate")) return jsonResponse(200, { access_token: "daraja-token" });
     if (url.endsWith("/mpesa/stkpush/v1/processrequest")) {
+      stkUrls.push(url);
       stkPayloads.push(JSON.parse(options.body));
       return jsonResponse(200, {
         ResponseCode: "0",
@@ -1071,6 +1072,7 @@ test("STK start creates an attempt and attaches the accepted Daraja request", as
     }
     if (url.endsWith("/rpc/barizi_attach_mpesa_request")) {
       attachedRequests.push(JSON.parse(options.body));
+      if (attachedRequests.length === 1) return jsonResponse(503, { message: "Temporary database outage." });
       return jsonResponse(200, null);
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -1086,11 +1088,16 @@ test("STK start creates an attempt and attaches the accepted Daraja request", as
     });
 
     assert.equal(response.statusCode, 200);
+    assert.equal(stkUrls[0], "https://api.safaricom.co.ke/mpesa/stkpush/v1/processrequest");
     assert.equal(stkPayloads.length, 1);
     assert.equal(stkPayloads[0].Amount, 960);
     assert.equal(stkPayloads[0].PhoneNumber, "254712345678");
     assert.equal(new URL(stkPayloads[0].CallBackURL).searchParams.get("token"), "test-callback-token");
     assert.deepEqual(attachedRequests, [{
+      p_payment_id: "00000000-0000-4000-8000-000000000003",
+      p_checkout_request_id: "ws_CO_123",
+      p_merchant_request_id: "merchant-123"
+    }, {
       p_payment_id: "00000000-0000-4000-8000-000000000003",
       p_checkout_request_id: "ws_CO_123",
       p_merchant_request_id: "merchant-123"
