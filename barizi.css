@@ -1,5 +1,6 @@
-:root{--bg:#eef5f2;--card:#fff;--ink:#12262b;--mut:#5b7176;--pri:#0f4c4a;--onpri:#fff;--sun:#f2b84b;--line:#cfdedb;--bad:#b3362f;--ok:#1d7a4f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+:root{--bg:#eef5f2;--card:#fff;--ink:#12262b;--mut:#5b7176;--pri:#0f4c4a;--onpri:#fff;--sun:#f2b84b;--line:#cfdedb;--bad:#b3362f;--ok:#1d7a4f;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1a1c;--card:#142a2d;--ink:#e6f1ef;--mut:#92abaa;--pri:#4fb7ae;--onpri:#06201f;--line:#26454a;--bad:#ff8a80;--ok:#6fd6a0}}
+:root[data-theme="dark"]{--bg:#0c1a1c;--card:#142a2d;--ink:#e6f1ef;--mut:#92abaa;--pri:#4fb7ae;--onpri:#06201f;--line:#26454a;--bad:#ff8a80;--ok:#6fd6a0;color-scheme:dark}
 *{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;padding-bottom:46px;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
 body::after{
@@ -28,6 +29,9 @@ user-select:none
 h1,h2,h3{font-family:Fraunces,Georgia,serif;margin:.2em 0}
 header{background:var(--pri);color:var(--onpri);padding:14px 16px}
 header h1{font-size:24px;margin:0}header small{opacity:.85}
+.theme-control{display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:4px 8px;border:1px solid rgba(255,255,255,.42);border-radius:8px;font-size:13px;font-weight:700}
+.theme-control select{padding:4px 24px 4px 8px;border:0;background:var(--onpri);color:var(--pri);font-size:13px}
+.theme-control select[aria-invalid="true"]{outline:3px solid var(--bad)}
 .roles{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line)}
 button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;border-radius:8px}
 button:focus-visible,input:focus-visible,select:focus-visible,.roles a:focus-visible{outline:3px solid var(--sun);outline-offset:1px}

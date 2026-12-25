@@ -46,6 +46,11 @@
     }
   );
   window.bariziSupabase = client;
+  if (window.bariziTheme && typeof window.bariziTheme.sync === "function") {
+    window.bariziTheme.sync(client).catch(error => {
+      console.error("Could not synchronize the Barizi theme preference.", error);
+    });
+  }
 
   let sameOriginNavigationPending = false;
   let internalNavigationTimer = null;

@@ -15,6 +15,7 @@ menu:[
 {id:10,n:"Chrisps",t:"ready",p:50,tags:"Snack,carbohydrate,mild chilly",ok:1,range:"5 min"}],
 orders:[],payments:[],notifications:[],alerts:[],
 users:[],staffAccounts:[],customerLedger:[],offersList:[],customerOffers:[],publicReviews:[],adminReviews:[],staffPerformance:[],orderEvents:[],selectedOrderCode:"",
+riderProfiles:[],riderLocations:[],riderConduct:[],riderEarnings:[],riderProfile:null,riderLocation:null,riderLocationStatus:"",
 adminSearch:"",adminTierFilter:"all",selectedCustomerIds:[],reviewFilter:"all",reviewSearch:"",showDeletedReviews:false,auditSearch:"",selectedOfferId:"",
 chat:WELCOME_CHAT.slice(),
 offers:["Sunset Buffet Night: Contact reception for current dates, menu and terms.","Pool-side events: Contact reception for the current schedule and availability.","Weekday lunch packages: Contact reception for today's availability and pricing."],
@@ -42,6 +43,8 @@ let staffRiderLoadErrorShown=false;
 let checkoutInProgress=false;
 let uiFeedback={};
 let schemaExtrasMissing=false;
+let riderLocationWatchId=null;
+let riderLocationSharing=false;
 function roleKey(role){return Object.keys(ROLE_NAMES).find(k=>ROLE_NAMES[k].toLowerCase()==String(role).toLowerCase()||k==String(role).toLowerCase())||""}
 function sessionUser(){return AUTH_USER&&AUTH_USER.role==PAGE?AUTH_USER:null}
 function normalizePhone(value){let phone=String(value||"").replace(/\D/g,"");if(phone.length<10||phone.length>13)return "";if(phone.startsWith("0"))phone="254"+phone.slice(1);return /^254[17]\d{8}$/.test(phone)?phone:""}
@@ -102,13 +105,17 @@ S.publicReviews=Array.isArray(pubRev)?pubRev:[];
 S.customerOffers=Array.isArray(myOffers)?myOffers:[];
 S.ownReviews=Array.isArray(myReviews)?myReviews:[];
 }else if(AUTH_USER&&AUTH_USER.role==="admin"){
-const [ledger,offers,assignments,reviews,perf,events]=await Promise.all([
+const [ledger,offers,assignments,reviews,perf,events,riderProfiles,riderLocations,riderConduct,riderEarnings]=await Promise.all([
 loadOptional(()=>DB.rpc("admin_get_customer_ledger",{p_search:S.adminSearch||"",p_tier:S.adminTierFilter||"all"}),[]),
 loadOptional(()=>DB.from("barizi_offers").select("*").order("created_at",{ascending:false}),[]),
 loadOptional(()=>DB.from("barizi_customer_offers").select("id,offer_id,customer_id,status,assigned_at,expires_at,redeemed_at,note,barizi_offers(title,discount_type,discount_value)").order("assigned_at",{ascending:false}).limit(200),[]),
 loadOptional(()=>DB.from("barizi_order_reviews").select("*").order("created_at",{ascending:false}).limit(300),[]),
 loadOptional(()=>DB.rpc("admin_get_staff_performance"),[]),
-loadOptional(()=>DB.from("barizi_order_events").select("*").order("created_at",{ascending:false}).limit(300),[])
+loadOptional(()=>DB.from("barizi_order_events").select("*").order("created_at",{ascending:false}).limit(300),[]),
+loadOptional(()=>DB.from("barizi_rider_profiles").select("*").order("rider_id"),[]),
+loadOptional(()=>DB.from("barizi_rider_locations").select("*").order("updated_at",{ascending:false}),[]),
+loadOptional(()=>DB.from("barizi_rider_conduct").select("*").order("created_at",{ascending:false}).limit(300),[]),
+loadOptional(()=>DB.from("barizi_rider_earnings").select("*").order("created_at",{ascending:false}).limit(300),[])
 ]);
 S.customerLedger=Array.isArray(ledger)?ledger:[];
 S.offersList=Array.isArray(offers)?offers:[];
@@ -116,7 +123,22 @@ S.customerOffers=Array.isArray(assignments)?assignments:[];
 S.adminReviews=Array.isArray(reviews)?reviews:[];
 S.staffPerformance=Array.isArray(perf)?perf:[];
 S.orderEvents=Array.isArray(events)?events:[];
+S.riderProfiles=Array.isArray(riderProfiles)?riderProfiles:[];
+S.riderLocations=Array.isArray(riderLocations)?riderLocations:[];
+S.riderConduct=Array.isArray(riderConduct)?riderConduct:[];
+S.riderEarnings=Array.isArray(riderEarnings)?riderEarnings:[];
 try{const acctRes=await apiPost("/api/staff-provision",{action:"list-users"});S.staffAccounts=acctRes.users||[]}catch(err){console.warn("Could not load full account list.",err)}
+}else if(AUTH_USER&&AUTH_USER.role==="rider"){
+const [riderProfile,riderLocation,riderConduct,riderEarnings]=await Promise.all([
+loadOptional(()=>DB.from("barizi_rider_profiles").select("*").eq("rider_id",AUTH_USER.id).maybeSingle(),null),
+loadOptional(()=>DB.from("barizi_rider_locations").select("*").eq("rider_id",AUTH_USER.id).maybeSingle(),null),
+loadOptional(()=>DB.from("barizi_rider_conduct").select("*").eq("rider_id",AUTH_USER.id).order("created_at",{ascending:false}).limit(100),[]),
+loadOptional(()=>DB.from("barizi_rider_earnings").select("*").eq("rider_id",AUTH_USER.id).order("created_at",{ascending:false}).limit(300),[])
+]);
+S.riderProfile=riderProfile&&typeof riderProfile==="object"?riderProfile:null;
+S.riderLocation=riderLocation&&typeof riderLocation==="object"?riderLocation:null;
+S.riderConduct=Array.isArray(riderConduct)?riderConduct:[];
+S.riderEarnings=Array.isArray(riderEarnings)?riderEarnings:[];
 }else{
 S.publicReviews=await loadOptional(()=>DB.from("barizi_public_reviews").select("id,order_number,customer_display_name,rider_first_name,rider_rating,service_rating,food_rating,comment,created_at").order("created_at",{ascending:false}).limit(50),[]);
 }
@@ -341,6 +363,42 @@ dlg.innerHTML=`<form method="dialog"><h3>${esc(title)}</h3><p><label>${esc(label
 document.body.append(dlg);
 dlg.querySelector("#bariziReasonCancel").onclick=()=>dlg.close();
 dlg.querySelector("form").onsubmit=ev=>{ev.preventDefault();const val=dlg.querySelector("#bariziReasonInput").value.trim();dlg.close();onSubmit(val)};
+dlg.showModal();
+}
+function openRiderConductDialog(riderId,onSubmit){
+let dlg=$("#bariziRiderConductDialog");if(dlg)dlg.remove();
+dlg=document.createElement("dialog");dlg.id="bariziRiderConductDialog";dlg.className="barizi-dialog";
+dlg.innerHTML=`<form method="dialog"><h3>Record rider conduct</h3><p><label>Category<br><select id="riderConductCategory"><option value="route_deviation">Route deviation</option><option value="late_delivery">Late delivery</option><option value="customer_conduct">Customer conduct</option><option value="safety">Safety</option><option value="other">Other</option></select></label></p><p><label>Severity<br><select id="riderConductSeverity"><option value="note">Note</option><option value="warning" selected>Warning</option><option value="serious">Serious</option></select></label></p><p><label><input id="riderConductRouteIssue" type="checkbox"> Route issue</label></p><p><label>Details<br><textarea id="riderConductNote" rows="4" maxlength="1000" required></textarea></label></p><div class="row sp"><button type="button" id="riderConductCancel">Cancel</button><button type="submit" class="d">Record conduct</button></div></form>`;
+document.body.append(dlg);
+dlg.querySelector("#riderConductCancel").onclick=()=>dlg.close();
+dlg.querySelector("form").onsubmit=ev=>{
+ev.preventDefault();
+const values={
+category:dlg.querySelector("#riderConductCategory").value,
+severity:dlg.querySelector("#riderConductSeverity").value,
+routeIssue:dlg.querySelector("#riderConductRouteIssue").checked,
+note:dlg.querySelector("#riderConductNote").value.trim()
+};
+dlg.close();onSubmit(values);
+};
+dlg.showModal();
+}
+function openRiderIncentiveDialog(riderId,onSubmit){
+let dlg=$("#bariziRiderIncentiveDialog");if(dlg)dlg.remove();
+dlg=document.createElement("dialog");dlg.id="bariziRiderIncentiveDialog";dlg.className="barizi-dialog";
+dlg.innerHTML=`<form method="dialog"><h3>Record rider incentive</h3><p><label>Amount (KES)<br><input id="riderIncentiveAmount" type="number" min="0.01" step="0.01" required></label></p><p><label>Period start<br><input id="riderIncentiveStart" type="date"></label></p><p><label>Period end<br><input id="riderIncentiveEnd" type="date"></label></p><p><label>Note<br><textarea id="riderIncentiveNote" rows="3" maxlength="300"></textarea></label></p><div class="row sp"><button type="button" id="riderIncentiveCancel">Cancel</button><button type="submit" class="p">Record incentive</button></div></form>`;
+document.body.append(dlg);
+dlg.querySelector("#riderIncentiveCancel").onclick=()=>dlg.close();
+dlg.querySelector("form").onsubmit=ev=>{
+ev.preventDefault();
+const values={
+amount:Number(dlg.querySelector("#riderIncentiveAmount").value),
+periodStart:dlg.querySelector("#riderIncentiveStart").value||null,
+periodEnd:dlg.querySelector("#riderIncentiveEnd").value||null,
+note:dlg.querySelector("#riderIncentiveNote").value.trim()
+};
+dlg.close();onSubmit(values);
+};
 dlg.showModal();
 }
 const tabs=(l)=>`<div class="tabs">${l.map(x=>`<button class="${S.tab==x[0]?"on":""}" data-t="${x[0]}">${x[1]}</button>`).join("")}</div>`;
@@ -721,8 +779,47 @@ ${o.status=="preparing"?`<button class="p" data-a="pack" data-i="${esc(o.id)}">P
 ${["placed","preparing"].includes(o.status)?`<button class="d" data-a="cancel" data-i="${esc(o.id)}">Cancel order</button>`:""}</div></div>`).join(""):`<p>No paid orders are waiting for the kitchen.</p>`)}
 /* GATE */
 function vGate(){const l=S.orders.filter(o=>o.status=="packed"),active=S.orders.filter(o=>["enroute","arrived"].includes(o.status));return `<h2>Gate dispatch</h2><p class="mut">Assign an active Supabase rider account to each packed, paid order. Only that authenticated rider can update its delivery.</p>${l.length?l.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)+(i.quantity>1?` ×${i.quantity}`:"")).join(", ")}<p class="mut">STK payment confirmed · ${KES(o.paid)} received${o.due?` · balance ${KES(o.due)} due at delivery`:""}${o.packedByName?` · Packed by ${esc(o.packedByName)}`:""}</p><div class="row" style="margin-top:6px"><select id="rd${esc(o.dbId)}" required><option value="">Choose an active rider</option>${S.staffRiders.map(r=>`<option value="${esc(r.id)}">${esc(r.name)} · ${esc(r.email)}</option>`).join("")}</select><button class="p" data-a="dispatch" data-i="${esc(o.id)}"${S.staffRiders.length?"":" disabled"}>Assign &amp; dispatch</button></div></div>`).join(""):`<p>Nothing waiting at the gate.</p>`}${active.length&&S.staffRiders.length?`<div class="sub-section"><h3>Active deliveries (reassign if needed)</h3>${active.map(o=>`<div class="card" style="margin:8px 0"><div class="row sp"><b>${esc(o.id)}</b><span class="tag">${esc(st[o.status]||o.status)}</span></div><p class="mut">Current rider: ${esc(o.rider||"Unassigned")} · Destination: ${esc(o.loc||"-")}</p><div class="row"><select id="rr${esc(o.dbId)}">${S.staffRiders.map(r=>`<option value="${esc(r.id)}"${r.id===o.assignedRiderId?" selected":""}>${esc(r.name)}</option>`).join("")}</select><button type="button" data-a="reassignRider" data-i="${esc(o.id)}">Reassign rider</button></div></div>`).join("")}</div>`:""}${S.staffRiders.length?"":`<p class="alert">No active rider accounts are available. An administrator must assign or invite a staff member with the rider role.</p>`}`}
+function riderProfileFor(riderId){return (S.riderProfiles||[]).find(profile=>profile.rider_id===riderId)||null}
+function riderPerformanceFor(riderId){return (S.staffPerformance||[]).find(row=>row.staff_id===riderId)||null}
+function riderLocationFor(riderId){return (S.riderLocations||[]).find(location=>location.rider_id===riderId)||null}
+function riderModeLabel(mode){return {motorbike:"Motorbike",bicycle:"Bicycle",car:"Car",walking:"Walking",other:"Other"}[mode]||"Not set"}
+function riderPaymentLabel(mode){return mode==="per_delivery"?"Per delivery":"Monthly payroll"}
+function riderEarningsSummary(earnings){
+const delivery=earnings.filter(entry=>entry.earning_type==="delivery").reduce((sum,entry)=>sum+Number(entry.amount||0),0);
+const incentive=earnings.filter(entry=>entry.earning_type==="incentive").reduce((sum,entry)=>sum+Number(entry.amount||0),0);
+const adjustment=earnings.filter(entry=>entry.earning_type==="adjustment").reduce((sum,entry)=>sum+Number(entry.amount||0),0);
+return {delivery,incentive,adjustment,total:delivery+incentive+adjustment};
+}
 /* RIDER */
-function vRider(){const user=sessionUser(),jobs=S.orders.filter(o=>o.assignedRiderId==user.id&&["enroute","arrived"].includes(o.status));return `<h2>Rider app · ${esc(user.name)}</h2><p class="mut">Only orders assigned to your authenticated rider account appear here.</p><h3>My deliveries</h3>${jobs.length?jobs.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p>${esc(o.loc||"Customer location")} · ${st[o.status]}</p><p class="mut">STK paid ${KES(o.paid)}${o.due?` · remaining ${KES(o.due)}`:""}</p>${o.status=="enroute"?`<button class="p" data-a="arrive" data-i="${esc(o.id)}">Mark arrival at customer</button>`:""}${o.status=="arrived"&&o.paymentStatus=="partial"?`<button class="p" data-a="balanceStk" data-i="${esc(o.id)}">Request remaining STK payment</button>`:""}${o.status=="arrived"&&o.paymentStatus=="received"?`<button class="p" data-a="deliver" data-i="${esc(o.id)}">Confirm paid handoff</button>`:""}</div>`).join(""):`<p>No deliveries are assigned to your account.</p>`}`}
+function vRider(){
+const user=sessionUser(),jobs=S.orders.filter(o=>o.assignedRiderId==user.id&&["enroute","arrived"].includes(o.status));
+const profile=S.riderProfile||{},earnings=S.riderEarnings||[],conduct=S.riderConduct||[];
+const summary=riderEarningsSummary(earnings);
+const location=S.riderLocation;
+const locationText=location?`${Number(location.latitude).toFixed(6)}, ${Number(location.longitude).toFixed(6)} · ${esc(new Date(location.updated_at).toLocaleString())}`:"No location received yet.";
+return `<h2>Rider app · ${esc(user.name)}</h2>
+<p class="mut">Only orders assigned to your authenticated rider account appear here.</p>
+${schemaExtrasMissing?`<p class="alert">Rider operations tables are not installed yet. Apply migration <code>20261225151500_rider_operations.sql</code> in Supabase.</p>`:""}
+<section class="card" style="margin:10px 0">
+<h3>Live location</h3>
+<p class="mut">Share your location only while you are actively delivering. The administrator can view the latest position to help with obstructions or route issues.</p>
+<p>${esc(locationText)}</p>
+<div class="row"><button class="p" data-a="startLocationSharing"${riderLocationSharing?" disabled":""}>Start location sharing</button><button data-a="stopLocationSharing"${riderLocationSharing?"":" disabled"}>Stop location sharing</button></div>
+<p class="mut" role="status">${esc(S.riderLocationStatus||"Location sharing is off.")}</p>
+</section>
+<h3>My deliveries</h3>${jobs.length?jobs.map(o=>`<div class="card" style="margin:8px 0"><b>${esc(o.id)}</b> · ${o.items.map(i=>esc(i.n)).join(", ")}<p>${esc(o.loc||"Customer location")} · ${st[o.status]}</p><p class="mut">STK paid ${KES(o.paid)}${o.due?` · remaining ${KES(o.due)}`:""}</p>${o.status=="enroute"?`<button class="p" data-a="arrive" data-i="${esc(o.id)}">Mark arrival at customer</button>`:""}${o.status=="arrived"&&o.paymentStatus=="partial"?`<button class="p" data-a="balanceStk" data-i="${esc(o.id)}">Request remaining STK payment</button>`:""}${o.status=="arrived"&&o.paymentStatus=="received"?`<button class="p" data-a="deliver" data-i="${esc(o.id)}">Confirm paid handoff</button>`:""}</div>`).join(""):`<p>No deliveries are assigned to your account.</p>`}
+<section class="card" style="margin:10px 0">
+<h3>My compensation</h3>
+<p><b>${esc(riderPaymentLabel(profile.payment_mode))}</b> · ${esc(riderModeLabel(profile.transport_mode))}</p>
+${profile.payment_mode==="per_delivery"?`<p>Per-delivery rate: <b>${KES(profile.per_delivery_rate||0)}</b></p>`:`<p>Monthly salary: <b>${KES(profile.monthly_salary||0)}</b></p>`}
+<p>Configured incentive rate: <b>${KES(profile.incentive_rate||0)}</b></p>
+<div class="stat-grid"><div class="stat-card"><small>Delivery earnings</small><b>${KES(summary.delivery)}</b></div><div class="stat-card"><small>Incentives</small><b>${KES(summary.incentive)}</b></div><div class="stat-card"><small>Adjustments</small><b>${KES(summary.adjustment)}</b></div><div class="stat-card"><small>Recorded total</small><b>${KES(summary.total)}</b></div></div>
+${earnings.length?`<div class="scroll"><table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr>${earnings.map(entry=>`<tr><td>${esc(new Date(entry.created_at).toLocaleString())}</td><td>${esc(entry.earning_type)}</td><td>${KES(entry.amount)}</td><td>${esc(entry.note||"-")}</td></tr>`).join("")}</table></div>`:`<p class="mut">No earnings entries have been recorded.</p>`}
+</section>
+<section class="card" style="margin:10px 0">
+<h3>My conduct record</h3>
+${conduct.length?conduct.map(entry=>`<article class="card" style="margin:8px 0"><div class="row sp"><b>${esc(entry.category.replace(/_/g," "))}</b><span class="tag ${entry.severity==="serious"?"bad":entry.severity==="warning"?"fast":""}">${esc(entry.severity)}</span></div><p>${esc(entry.note)}</p><p class="mut">${entry.route_issue?"Route issue · ":""}${esc(new Date(entry.created_at).toLocaleString())}</p></article>`).join(""):`<p class="mut">No conduct records are visible for your account.</p>`}
+</section>`}
 /* ACCOUNTANT */
 function vAcc(){const T=tabs([["ledger","Ledger"],["rev","Reversals"],["notifications","Notifications"],["ai","AI fraud watch"]]);
 if(S.tab=="rev"){const refunds=S.orders.filter(o=>o.refundStatus=="manual_review");return T+(refunds.length?`<p class="mut">Issue the customer refund through your Safaricom business channel first, then record its M-Pesa receipt below. Refunds are not automatic.</p><table><tr><th>Order</th><th>Customer</th><th>Refund review</th><th>Action</th></tr>${refunds.map(o=>`<tr><td>${esc(o.id)}</td><td>${esc(o.customerName)}</td><td>${KES(o.paid)} received</td><td><button class="p" data-a="refundProcessed" data-i="${esc(o.id)}">Record processed refund</button></td></tr>`).join("")}</table>`:`<p>No refunds are awaiting accounts review.</p>`)};
@@ -900,6 +997,52 @@ ${r.comment?`<p style="margin:6px 0">${esc(r.comment)}</p>`:`<p class="mut">No w
 ${r.deleted_at?`<p class="alert">Deleted by admin on ${esc(new Date(r.deleted_at).toLocaleString())} · Reason: ${esc(r.delete_reason||"-")}</p>`:`<button type="button" class="d" data-a="deleteReview" data-i="${esc(r.id)}">Delete review (admin only)</button>`}
 </article>`).join(""):`<p class="mut">No reviews match the selected filters.</p>`}`;
 }
+function vAdminRiders(){
+const riders=S.staffRiders||[],profiles=S.riderProfiles||[],conduct=S.riderConduct||[],earnings=S.riderEarnings||[];
+const assignable=S.orders.filter(order=>["packed","enroute","arrived"].includes(order.status));
+const riderOptions=riders.map(rider=>{
+const profile=riderProfileFor(rider.id),performance=riderPerformanceFor(rider.id);
+return `<option value="${esc(rider.id)}">${esc(rider.name)} · ${esc(riderModeLabel(profile&&profile.transport_mode))} · ${performance&&performance.avg_rider_rating!=null?`${Number(performance.avg_rider_rating).toFixed(1)}★`:"No rating"} · ${performance?performance.orders_handled||0:"0"} deliveries</option>`;
+}).join("");
+return `<h2>Rider operations</h2>
+<p class="mut">Assign orders by performance and transport mode, view the latest shared location, record route conduct, and control compensation.</p>
+${schemaExtrasMissing?`<p class="alert">Rider operations tables are not installed yet. Apply migration <code>20261225151500_rider_operations.sql</code> in Supabase.</p>`:""}
+<section class="card" style="margin:10px 0">
+<h3>Assign or reassign an order</h3>
+${assignable.length?`<div class="row"><select id="adminOrderSelect" aria-label="Order to assign"><option value="">Choose order</option>${assignable.map(order=>`<option value="${esc(order.id)}">${esc(order.id)} · ${esc(st[order.status]||order.status)} · ${esc(order.loc||"No address")}</option>`).join("")}</select><select id="adminRiderSelect" aria-label="Rider"><option value="">Choose rider</option>${riderOptions}</select><button class="p" data-a="assignAdminOrder">Assign selected rider</button></div><p class="mut">Packed orders are dispatched; active orders are reassigned. The action is recorded in the order audit trail.</p>`:`<p class="mut">No packed or active delivery is available to assign.</p>`}
+</section>
+<section class="card" style="margin:10px 0">
+<h3>Performance and transport</h3>
+<div class="scroll"><table><tr><th>Rider</th><th>Transport</th><th>Deliveries</th><th>Average arrival</th><th>Rider rating</th><th>Low ratings</th></tr>${riders.map(rider=>{
+const profile=riderProfileFor(rider.id),performance=riderPerformanceFor(rider.id);
+return `<tr><td>${esc(rider.name)}</td><td>${esc(riderModeLabel(profile&&profile.transport_mode))}</td><td>${performance?performance.orders_handled||0:0}</td><td>${performance&&performance.avg_stage_minutes!=null?`${Number(performance.avg_stage_minutes).toFixed(1)} min`:"-"}</td><td>${performance&&performance.avg_rider_rating!=null?`${Number(performance.avg_rider_rating).toFixed(2)} / 5`:"-"}</td><td>${performance?performance.low_rating_count||0:0}</td></tr>`;
+}).join("")||'<tr><td colspan="6">No active riders.</td></tr>'}</table></div>
+</section>
+<section class="card" style="margin:10px 0">
+<h3>Compensation settings</h3>
+${riders.map(rider=>{
+const profile=riderProfileFor(rider.id)||{};
+return `<div class="card" style="margin:8px 0"><b>${esc(rider.name)}</b><div class="row" style="margin-top:8px"><label>Transport<select id="riderTransport_${esc(rider.id)}"><option value="motorbike"${profile.transport_mode==="motorbike"?" selected":""}>Motorbike</option><option value="bicycle"${profile.transport_mode==="bicycle"?" selected":""}>Bicycle</option><option value="car"${profile.transport_mode==="car"?" selected":""}>Car</option><option value="walking"${profile.transport_mode==="walking"?" selected":""}>Walking</option><option value="other"${profile.transport_mode==="other"||!profile.transport_mode?" selected":""}>Other</option></select></label><label>Payment<select id="riderPayMode_${esc(rider.id)}"><option value="monthly"${profile.payment_mode==="monthly"||!profile.payment_mode?" selected":""}>Monthly payroll</option><option value="per_delivery"${profile.payment_mode==="per_delivery"?" selected":""}>Per delivery</option></select></label><label>Monthly salary<input id="riderMonthly_${esc(rider.id)}" type="number" min="0" step="0.01" value="${esc(profile.monthly_salary||0)}"></label><label>Per-delivery rate<input id="riderPerDelivery_${esc(rider.id)}" type="number" min="0" step="0.01" value="${esc(profile.per_delivery_rate||0)}"></label><label>Incentive rate<input id="riderIncentive_${esc(rider.id)}" type="number" min="0" step="0.01" value="${esc(profile.incentive_rate||0)}"></label><button class="p" data-a="saveRiderCompensation" data-i="${esc(rider.id)}">Save compensation</button><button data-a="recordRiderIncentive" data-i="${esc(rider.id)}">Record incentive</button></div></div>`;
+}).join("")||"<p>No active riders.</p>"}
+</section>
+<section class="card" style="margin:10px 0">
+<h3>Latest shared locations</h3>
+<div class="scroll"><table><tr><th>Rider</th><th>Coordinates</th><th>Accuracy</th><th>Updated</th><th>Map</th></tr>${riders.map(rider=>{
+const location=riderLocationFor(rider.id);
+if(!location)return `<tr><td>${esc(rider.name)}</td><td colspan="4" class="mut">No location shared.</td></tr>`;
+const lat=Number(location.latitude),lng=Number(location.longitude);
+return `<tr><td>${esc(rider.name)}</td><td>${lat.toFixed(6)}, ${lng.toFixed(6)}</td><td>${location.accuracy_meters!=null?`${Number(location.accuracy_meters).toFixed(0)} m`:"-"}</td><td>${esc(new Date(location.updated_at).toLocaleString())}</td><td><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener noreferrer">Open map</a></td></tr>`;
+}).join("")||'<tr><td colspan="5">No active riders.</td></tr>'}</table></div>
+</section>
+<section class="card" style="margin:10px 0">
+<h3>Conduct and route issues</h3>
+${riders.map(rider=>`<div class="row sp"><b>${esc(rider.name)}</b><button class="d" data-a="recordRiderConduct" data-i="${esc(rider.id)}">Record warning / route issue</button></div>`).join("")||"<p>No active riders.</p>"}
+${conduct.length?conduct.map(entry=>`<article class="card" style="margin:8px 0"><div class="row sp"><b>${esc((riders.find(rider=>rider.id===entry.rider_id)||{}).name||"Rider")}</b><span class="tag ${entry.severity==="serious"?"bad":entry.severity==="warning"?"fast":""}">${esc(entry.severity)}</span></div><p>${esc(entry.note)}</p><p class="mut">${esc(entry.category.replace(/_/g," "))}${entry.route_issue?" · Route issue":""} · ${esc(new Date(entry.created_at).toLocaleString())}</p></article>`).join(""):`<p class="mut">No conduct records have been added.</p>`}
+</section>
+<section class="card" style="margin:10px 0">
+<h3>Recorded earnings</h3>
+${earnings.length?`<div class="scroll"><table><tr><th>Rider</th><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr>${earnings.map(entry=>`<tr><td>${esc((riders.find(rider=>rider.id===entry.rider_id)||{}).name||"Rider")}</td><td>${esc(new Date(entry.created_at).toLocaleString())}</td><td>${esc(entry.earning_type)}</td><td>${KES(entry.amount)}</td><td>${esc(entry.note||"-")}</td></tr>`).join("")}</table></div>`:`<p class="mut">No earnings entries have been recorded.</p>`}
+</section>`}
 function vAdmin(){const T=tabs([["over","Overview"],["users","Users & rights"],["customers","Customers & offers"],["chef","Chef activity"],["audit","Staff audit"],["reviews","Reviews"],["riders","Riders"],["ledger","Transaction ledger"],["notifications","Notifications"]]);
 if(S.tab=="ledger")return T+`<h2>Safaricom M-Pesa transaction ledger</h2><p class="mut">Entries are recorded from server-side STK callbacks; failed and pending attempts are shown separately from confirmed receipts.</p>${mpesaPaymentsTable(S.payments,true)}`;
 if(S.tab=="notifications")return T+notificationPanel(S.notifications,"No in-app payment or review notifications yet.");
@@ -908,7 +1051,7 @@ if(S.tab=="customers")return T+vAdminCustomers();
 if(S.tab=="chef")return T+vAdminChefActivity();
 if(S.tab=="audit")return T+vAdminAudit();
 if(S.tab=="reviews")return T+vAdminReviews();
-if(S.tab=="riders")return T+`<h2>Active rider accounts</h2><table><tr><th>Name</th><th>Email</th></tr>${S.staffRiders.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join("")||"<tr><td colspan=\"2\">No active rider accounts.</td></tr>"}</table><p class="mut">These are real Supabase Auth accounts with the active rider role.</p>`;
+if(S.tab=="riders")return T+vAdminRiders();
 const f=checkFraud();
 const activeReviews=(S.adminReviews||[]).filter(r=>!r.deleted_at);
 const lowReviews=activeReviews.filter(r=>r.rider_rating<=2||r.service_rating<=2).length;
@@ -924,6 +1067,87 @@ if(a=="readNotification"){
 const {error}=await DB.from("barizi_notifications").update({read_at:new Date().toISOString()}).eq("id",i);
 if(error)throw error;
 await loadRemoteState();render();return
+}
+if(a=="startLocationSharing"){
+if(!navigator.geolocation){toast("This device does not support location sharing.");return}
+if(riderLocationWatchId!==null){toast("Location sharing is already active.");return}
+S.riderLocationStatus="Requesting location permission...";
+render();
+riderLocationSharing=true;
+riderLocationWatchId=navigator.geolocation.watchPosition(async position=>{
+try{
+const {error}=await DB.rpc("rider_share_location",{
+p_latitude:position.coords.latitude,
+p_longitude:position.coords.longitude,
+p_accuracy_meters:Number.isFinite(position.coords.accuracy)?position.coords.accuracy:null
+});
+if(error)throw error;
+S.riderLocationStatus=`Location updated ${new Date().toLocaleTimeString()}.`;
+await loadRemoteState();render();
+}catch(error){
+console.error("Could not update the rider location.",error);
+S.riderLocationStatus="Location could not be updated. Check permission and connection.";
+toast("Your location could not be updated. Check permission and connection.");
+}
+},error=>{
+console.error("Location sharing failed.",error);
+riderLocationSharing=false;
+if(riderLocationWatchId!==null){
+navigator.geolocation.clearWatch(riderLocationWatchId);
+riderLocationWatchId=null;
+}
+S.riderLocationStatus=error&&error.code===1?"Location permission was denied.":"Location sharing could not start.";
+render();
+},{enableHighAccuracy:true,timeout:15000,maximumAge:10000});
+return
+}
+if(a=="stopLocationSharing"){
+if(riderLocationWatchId!==null)navigator.geolocation.clearWatch(riderLocationWatchId);
+riderLocationWatchId=null;riderLocationSharing=false;
+S.riderLocationStatus="Location sharing stopped. The last position remains visible.";
+render();return
+}
+if(a=="saveRiderCompensation"&&user.role==="admin"){
+const transportMode=$("#riderTransport_"+i).value,paymentMode=$("#riderPayMode_"+i).value;
+const monthlySalary=Number($("#riderMonthly_"+i).value),perDeliveryRate=Number($("#riderPerDelivery_"+i).value),incentiveRate=Number($("#riderIncentive_"+i).value);
+if(!Number.isFinite(monthlySalary)||!Number.isFinite(perDeliveryRate)||!Number.isFinite(incentiveRate)||monthlySalary<0||perDeliveryRate<0||incentiveRate<0){toast("Enter valid non-negative compensation values.");return}
+const {error}=await DB.rpc("admin_set_rider_compensation",{p_rider_id:i,p_transport_mode:transportMode,p_payment_mode:paymentMode,p_monthly_salary:monthlySalary,p_per_delivery_rate:perDeliveryRate,p_incentive_rate:incentiveRate});
+if(error)throw error;
+toast("Rider compensation settings saved.");
+await loadRemoteState();render();return
+}
+if(a=="recordRiderIncentive"&&user.role==="admin"){
+openRiderIncentiveDialog(i,async values=>{
+try{
+const {error}=await DB.rpc("admin_record_rider_incentive",{p_rider_id:i,p_amount:values.amount,p_note:values.note,p_period_start:values.periodStart,p_period_end:values.periodEnd});
+if(error)throw error;
+toast("Rider incentive recorded.");
+await loadRemoteState();render();
+}catch(error){reportActionError(error)}
+});
+return
+}
+if(a=="recordRiderConduct"&&user.role==="admin"){
+openRiderConductDialog(i,async values=>{
+try{
+const {error}=await DB.rpc("admin_record_rider_conduct",{p_rider_id:i,p_category:values.category,p_severity:values.severity,p_note:values.note,p_route_issue:values.routeIssue});
+if(error)throw error;
+toast("Rider conduct record saved.");
+await loadRemoteState();render();
+}catch(error){reportActionError(error)}
+});
+return
+}
+if(a=="assignAdminOrder"&&user.role==="admin"){
+const orderId=$("#adminOrderSelect").value,riderId=$("#adminRiderSelect").value;
+if(!orderId||!riderId){toast("Choose both an order and a rider.");return}
+const selectedOrder=O(orderId);
+if(!selectedOrder){toast("The selected order is no longer available.");return}
+openReasonDialog("Assign order "+selectedOrder.id,"Reason or obstruction note (recorded in audit log)","e.g. Rider unavailable near the route","Confirm assignment",reason=>{
+const action=selectedOrder.status==="packed"?"dispatch":"reassign_rider";
+transitionOrder(selectedOrder,action,{riderId,reason:reason||"Assigned by administrator"}).catch(reportActionError);
+});
+return
 }
 if(user.role=="customer"&&i&&O(i)&&O(i).customerUsername!=user.id){toast("You can only view or update your own orders.");return}
 const o=O(i);

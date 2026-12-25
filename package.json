@@ -5,7 +5,7 @@
   "type": "commonjs",
   "description": "Barizi Bristo resort food & drinks delivery system",
   "scripts": {
-    "test": "node --test tests/system-flows.test.js tests/admin-features.test.js"
+    "test": "node --test tests/system-flows.test.js tests/admin-features.test.js tests/theme.test.js tests/rider-operations.test.js"
   },
   "engines": {
     "node": ">=20"
